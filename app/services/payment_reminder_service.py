@@ -136,12 +136,28 @@ def _send(db: Session, member: Member, user: User, month: str, month_label: str,
         logger.exception("Push for payment reminder %s failed", notification.id)
 
     if kind == FIRST and user.phone:
-        try:
-            from app.services.whatsapp_service import send_whatsapp_message  # no-op unless WhatsApp is enabled
-            send_whatsapp_message(user.phone, f"{org_name(db)}: {body}")
-        except Exception:
-            logger.exception("WhatsApp payment reminder failed for user %s", user.id)
+        send_whatsapp_reminder(db, user, ctx)
     return True
+
+
+def send_whatsapp_reminder(db: Session, user: User, ctx: dict) -> dict:
+    """The reminder on WhatsApp too, when switched on (Settings) and an approved Meta template is
+    set: values = member name, month, amount, Pay now link. Off by default; never raises."""
+    try:
+        if not get_setting(db, "whatsapp_payment_reminders"):
+            return {"status": "off"}
+        template = str(get_setting(db, "whatsapp_reminder_template") or "").strip()
+        if not template:
+            return {"status": "skipped", "reason": "missing_template"}
+        from app.services.whatsapp_service import send_whatsapp_template
+        from app.utils.invite_share import _normalize_base_url
+
+        link = f"{_normalize_base_url()}/Challans?pay=1"
+        return send_whatsapp_template(user.phone, template, get_setting(db, "whatsapp_template_language") or "en",
+                                      [ctx.get("member_name") or "", ctx.get("month") or "", ctx.get("amount") or "", link])
+    except Exception:
+        logger.exception("WhatsApp payment reminder failed for user %s", user.id)
+        return {"status": "failed"}
 
 
 def run_due_reminders(db: Session, today: date) -> dict:
@@ -232,6 +248,11 @@ async def reminder_scheduler_loop() -> None:
                 from app.services import unfinished_service
 
                 unfinished = await asyncio.to_thread(unfinished_service.run_for_now)
+                from app.services import admin_tools
+
+                summary = await asyncio.to_thread(admin_tools.run_for_now)  # admins' monthly summary on the 1st
+                if summary.get("status") == "sent":
+                    logger.info("Monthly summary sent to %s admins", summary.get("admins"))
                 if unfinished.get("members", {}).get("members") or unfinished.get("admins", {}).get("status") == "sent":
                     logger.info("Unfinished-payment reminders sent: %s", unfinished)
         except asyncio.CancelledError:

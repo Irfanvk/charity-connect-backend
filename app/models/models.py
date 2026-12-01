@@ -800,3 +800,21 @@ class WipeApproval(Base):
     approved_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime, nullable=True)
     used_at = Column(DateTime, nullable=True)
+
+
+class PasskeyCredential(Base):
+    """A fingerprint / face / screen-lock sign-in (WebAuthn passkey) a person added on a device.
+    Only the public key is stored; the secret never leaves their phone."""
+    __tablename__ = "passkey_credentials"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    credential_id = Column(String(512), nullable=False, unique=True, index=True)  # base64url
+    public_key = Column(Text, nullable=False)                                      # base64url (COSE)
+    sign_count = Column(Integer, nullable=False, default=0)
+    transports = Column(String(200), nullable=True)                                # "internal,hybrid"
+    label = Column(String(80), nullable=True)                                      # "Android phone"
+    created_at = Column(DateTime, server_default=func.now())
+    last_used_at = Column(DateTime, nullable=True)
+
+    user = relationship("User")

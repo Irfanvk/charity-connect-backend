@@ -127,6 +127,27 @@ def get_community_collection_stats(
     return ChallanService.get_collection_stats(db, member_id=None)
 
 
+@router.get("/community-passbook")
+def get_community_passbook(
+    year: Optional[int] = Query(default=None, ge=2000, le=2100),
+    _current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Group passbook for one year: money in and spent per month, opening and closing balance."""
+    from app.services import community_service
+    return community_service.passbook(db, year)
+
+
+@router.get("/community-paid-this-month")
+def get_community_paid_this_month(
+    _current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Counts only: how many monthly members have paid this month (no names)."""
+    from app.services import community_service
+    return community_service.paid_this_month(db)
+
+
 @router.post("/import/history", response_model=ChallanHistoryImportSummary, status_code=http_status.HTTP_201_CREATED)
 def import_challan_history(
     file: UploadFile = File(...),

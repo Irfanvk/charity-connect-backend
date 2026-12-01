@@ -441,6 +441,12 @@ class ChallanService:
                 "same_number": bool(same_number),
                 "member_id": member_id,
                 "total_amount": round(sum(float(c.amount or 0) for c in created_challans), 2),
+                # What was really saved, month by month: the member's pay screen shows these
+                # (amount and months), never what the phone assumed.
+                "items": [
+                    {"id": c.id, "month": c.month, "amount": float(c.amount or 0), "challan_no": c.challan_no}
+                    for c in sorted(created_challans, key=lambda c: c.month or "")
+                ],
                 "next_step": "Upload proof files for each challan individually",
             }
 

@@ -27,21 +27,103 @@ def login(credentials: UserLogin, request: Request, db: Session = Depends(get_db
     source_ip = request.client.host if request.client else None
     user = AuthService.login(db, credentials, source_ip=source_ip)
 
+    return _session_for(db, user, bool(credentials.remember_me))
+
+
+def _session_for(db: Session, user: User, remember_me: bool) -> dict:
+    """The sign-in token. "Stay signed in" lasts remember_me_days and stops working when the
+    password changes or the account is deactivated (see resolve_session_role)."""
     claims = {"sub": str(user.id), "role": user.role}
-    if credentials.remember_me:
+    if remember_me:
         access_token_expires = timedelta(days=get_setting(db, "remember_me_days"))
         claims.update({"rm": True, "pwv": password_fingerprint(user.password_hash)})
     else:
         access_token_expires = timedelta(minutes=get_setting(db, "session_timeout_minutes"))
     access_token = create_access_token(data=claims, expires_delta=access_token_expires)
-
     return {
         "access_token": access_token,
         "token_type": "bearer",
         "user": user,
         "expires_in": int(access_token_expires.total_seconds()),
-        "remember_me": bool(credentials.remember_me),
+        "remember_me": bool(remember_me),
     }
+
+
+# ------------------------------------------------------------------
+# FINGERPRINT / FACE SIGN-IN (passkeys)
+# ------------------------------------------------------------------
+class PasskeyRegisterIn(BaseModel):
+    credential: dict
+    challenge_token: str = Field(min_length=10, max_length=4000)
+    label: Optional[str] = Field(default=None, max_length=80)
+
+
+class PasskeyLoginIn(BaseModel):
+    credential: dict
+    challenge_token: str = Field(min_length=10, max_length=4000)
+
+
+@router.get("/passkeys")
+def list_my_passkeys(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.models.models import PasskeyCredential
+    from app.services import passkey_service
+
+    rows = (db.query(PasskeyCredential).filter(PasskeyCredential.user_id == current_user["user_id"])
+            .order_by(PasskeyCredential.created_at.desc()).all())
+    return {"items": [passkey_service.serialize(r) for r in rows]}
+
+
+@router.post("/passkeys/register/options")
+def passkey_register_options(request: Request, current_user: dict = Depends(get_current_user),
+                             db: Session = Depends(get_db)):
+    from app.services import passkey_service
+
+    user = AuthService.get_current_user(db, current_user["user_id"])
+    return passkey_service.registration_options(db, request, user)
+
+
+@router.post("/passkeys/register")
+def passkey_register(payload: PasskeyRegisterIn, request: Request, current_user: dict = Depends(get_current_user),
+                     db: Session = Depends(get_db)):
+    from app.services import passkey_service
+
+    user = AuthService.get_current_user(db, current_user["user_id"])
+    row = passkey_service.register(db, request, user, payload.credential, payload.challenge_token, payload.label)
+    log_audit(db, user_id=user.id, action="passkey_added", entity_type="User", entity_id=user.id,
+              new_values={"passkey_id": row.id, "label": row.label}, auto_commit=True)
+    return passkey_service.serialize(row)
+
+
+@router.delete("/passkeys/{passkey_id}")
+def passkey_remove(passkey_id: int, current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    from app.models.models import PasskeyCredential
+
+    row = db.query(PasskeyCredential).filter(PasskeyCredential.id == passkey_id,
+                                             PasskeyCredential.user_id == current_user["user_id"]).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    label = row.label
+    db.delete(row)
+    db.commit()
+    log_audit(db, user_id=current_user["user_id"], action="passkey_removed", entity_type="User",
+              entity_id=current_user["user_id"], old_values={"passkey_id": passkey_id, "label": label}, auto_commit=True)
+    return {"removed": passkey_id}
+
+
+@router.post("/passkeys/login/options")
+def passkey_login_options(request: Request):
+    from app.services import passkey_service
+
+    return passkey_service.authentication_options(request)
+
+
+@router.post("/passkeys/login", response_model=TokenResponse)
+def passkey_login(payload: PasskeyLoginIn, request: Request, db: Session = Depends(get_db)):
+    """Signed in with the phone's fingerprint / face: always "stay signed in" on that phone."""
+    from app.services import passkey_service
+
+    user = passkey_service.authenticate(db, request, payload.credential, payload.challenge_token)
+    return _session_for(db, user, True)
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)

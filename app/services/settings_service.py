@@ -153,6 +153,14 @@ _ENTRIES = [
            "and send admins one summary each morning.", "Reminders & messaging"),
     _entry("whatsapp_payment_receipts", "bool", False, "WhatsApp payment receipts",
            "Send a WhatsApp receipt when a payment is approved.", "Reminders & messaging"),
+    _entry("whatsapp_payment_reminders", "bool", False, "WhatsApp payment reminders",
+           "Also send the monthly payment reminder on WhatsApp, with a Pay now link. Needs WhatsApp Business "
+           "(Meta) on the server and an approved message template below.", "Reminders & messaging"),
+    _entry("whatsapp_reminder_template", "string", "", "WhatsApp reminder template",
+           "The name of the approved Meta template for the reminder. Its body takes 4 values, in order: "
+           "member name, month, amount, Pay now link. Empty = no WhatsApp reminder.", "Reminders & messaging"),
+    _entry("whatsapp_template_language", "string", "en", "WhatsApp template language",
+           "The language code the template was approved in (e.g. en, en_US, ml).", "Reminders & messaging"),
     # Visibility
     _entry("member_stats_visible", "bool", False, "Member stats visible",
            "Show member statistics to members.", "Visibility", public=True),
