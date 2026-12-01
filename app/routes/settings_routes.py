@@ -21,3 +21,11 @@ def get_public_settings(
 def get_branding(db: Session = Depends(get_db)):
     """Pre-login branding (theme, organisation name/logo, landing and login text). No auth."""
     return settings_service.branding_settings(db)
+
+
+@router.get("/maintenance")
+def get_maintenance(db: Session = Depends(get_db)):
+    """Is the app in maintenance mode? No sign-in needed: the app shows the banner on the login page too."""
+    from app.services import maintenance_service
+
+    return maintenance_service.status(db)

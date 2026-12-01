@@ -88,6 +88,17 @@ def checks(db: Session) -> dict:
     from app.services import fee_confirm  # noqa: F401  (waiting rule lives there)
 
     out = []
+    from app.services import maintenance_service
+
+    m = maintenance_service.status(db)
+    if m["on"]:
+        out.append(_check("maintenance", "Maintenance mode", None,
+                          "On: nobody but superadmins can save." + (" (a deploy is running)" if m["source"] == "deploy" else ""),
+                          "Platform settings → Maintenance → turn it off when you are done." if m["source"] == "switch" else None))
+    elif maintenance_service.stale_deploy_flag():
+        out.append(_check("maintenance", "Maintenance mode", None,
+                          "A deploy left its maintenance flag behind (it no longer counts).",
+                          "Check the last deploy on GitHub → Actions."))
     dupes = db.execute(text(
         "SELECT COUNT(*) FROM (SELECT member_id, month FROM challans WHERE UPPER(CAST(type AS TEXT)) = 'MONTHLY' "
         "AND UPPER(CAST(status AS TEXT)) <> 'REJECTED' GROUP BY member_id, month HAVING COUNT(*) > 1) d"

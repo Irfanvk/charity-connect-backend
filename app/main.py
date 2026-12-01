@@ -79,6 +79,13 @@ except Exception as e:
 
 ensure_runtime_schema()
 
+# Maintenance mode: refuses saves while it is on. Added before CORS so CORS stays outside it
+# and the app can read the 503 message.
+from app.database import SessionLocal  # noqa: E402
+from app.services.maintenance_service import MaintenanceMiddleware  # noqa: E402
+
+app.add_middleware(MaintenanceMiddleware, session_factory=SessionLocal)
+
 # Add CORS middleware FIRST (so it executes LAST, before TrustedHost)
 app.add_middleware(
     CORSMiddleware,

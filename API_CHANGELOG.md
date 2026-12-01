@@ -1,5 +1,14 @@
 # API Changelog
 
+## 2026-12-01
+
+### Maintenance mode
+- While maintenance is on, every `POST/PUT/PATCH/DELETE` answers **503** `{"detail": [{"msg", "type": "maintenance"}], "maintenance": {on, source, message, until}}` with `Retry-After: 120`, except for active superadmins (checked against the account, not only the token). Still allowed for everyone: sign-in/out, passkey sign-in, language, welcome/onboarding, marking notifications read, notification preferences, push subscribe/unsubscribe, the WhatsApp webhook. GETs are never blocked.
+- On when the `maintenance_enabled` setting is on (Platform settings → Maintenance, with `maintenance_message` and `maintenance_until`), or when the deploy's flag file `MAINTENANCE` (repo root, env `MAINTENANCE_FLAG_FILE`) is less than 30 minutes old.
+- `GET /settings/maintenance` (no sign-in): `{on, source: "switch"|"deploy"|null, message, until}`.
+- Automatic reminders and summaries wait while it is on. System health shows it, and a left-over deploy flag.
+- Deploy (`deploy.yml`): flag on → 20 s for running saves → backup (`/root/backups/backup_daily.sh`) → pull, install, restart → health check → flag off. Failing before the restart turns it off again; a new version that does not start leaves it on (max 30 min).
+
 ## 2026-11-28
 
 ### Community page

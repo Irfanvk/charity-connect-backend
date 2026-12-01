@@ -228,10 +228,27 @@ def run_for_now() -> dict:
         db.close()
 
 
+def _maintenance_on() -> bool:
+    from app.database import SessionLocal
+    from app.services import maintenance_service
+
+    db = SessionLocal()
+    try:
+        return maintenance_service.status(db)["on"]
+    except Exception:
+        return False
+    finally:
+        db.close()
+
+
 async def reminder_scheduler_loop() -> None:
     """Checks every 30 minutes; sends from 09:00 IST. Started from the API's startup hook."""
     await asyncio.sleep(60)
     while True:
+        if await asyncio.to_thread(_maintenance_on):
+            # Paused while the app is being updated; the next check (30 min) catches up.
+            await asyncio.sleep(CHECK_EVERY_SECONDS)
+            continue
         try:
             from app.services import fee_history
 

@@ -187,6 +187,18 @@ _ENTRIES = [
     _entry("announcement_end_date", "date", "", "Announcement end date (IST)", "Optional.", "Announcement"),
     _entry("announcement_dismissible", "bool", True, "Members can dismiss",
            "Let members hide the banner for themselves.", "Announcement"),
+    # Maintenance mode (maintenance_service): saving is paused for everyone except superadmins
+    _entry("maintenance_enabled", "bool", False, "Maintenance mode",
+           "Turn on before updating the app or fixing data. Everyone can still sign in and look, "
+           "but nothing can be saved (payments, uploads, approvals, edits) until you turn it off. "
+           "Superadmins can still do everything. Every deploy also turns it on by itself for a few minutes.",
+           "Maintenance"),
+    _entry("maintenance_message", "string", "", "Maintenance message",
+           "Shown in the banner and when someone tries to save. Empty = \"The app is being updated…\".",
+           "Maintenance", max_len=200),
+    _entry("maintenance_until", "string", "", "Back at",
+           "Optional, e.g. 10:30 PM or Sunday 9 AM. Shown as \"Please try again after …\".",
+           "Maintenance", max_len=40),
     # Organisation & payment details
     _entry("org_display_name", "string", DEFAULT_ORG_NAME, "Organisation name",
            "Shown in the header, login page, reports and messages.",
