@@ -41,10 +41,38 @@ jobs:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          command_timeout: 20m  # the pre-update backup and its Drive copy take a few minutes
           script: |
             set -e
 
             cd /root/charity-connect-backend
+            FLAG=/root/charity-connect-backend/MAINTENANCE
+            STAGE=before
+
+            # If anything fails before the restart the old code is still running fine, so reopen the app.
+            # If the new code fails to start, maintenance stays on (it stops counting after 30 minutes).
+            finish() {
+              code=$?
+              if [ "$code" != 0 ] && [ "$STAGE" = before ]; then
+                rm -f "$FLAG"
+                echo "Deploy stopped before anything changed: maintenance mode is off again."
+              elif [ "$code" != 0 ]; then
+                echo "The new version did not start properly: maintenance mode stays on."
+              fi
+            }
+            trap finish EXIT
+
+            echo "Maintenance mode on: saving is paused for everyone except superadmins..."
+            date -u '+%F %T deploy' > "$FLAG"
+            sleep 20  # let saves that already started (uploads) finish
+
+            if [ -x /root/backups/backup_daily.sh ]; then
+              echo "Backing up the database before updating..."
+              /root/backups/backup_daily.sh
+              cat /root/backups/last_ok
+            else
+              echo "No backup script on the server: skipping the pre-update backup."
+            fi
 
             echo "Pulling latest code..."
             git pull origin main
@@ -52,6 +80,7 @@ jobs:
             echo "Installing dependencies..."
             /root/charity-connect-backend/venv/bin/pip install -r requirements.txt
 
+            STAGE=after
             echo "Restarting backend..."
             systemctl restart charity.service
 
@@ -62,7 +91,19 @@ jobs:
               systemctl is-active charity-celery.service
             fi
 
-            echo "Checking service status..."
-            systemctl --no-pager --full status charity.service
+            echo "Waiting for the server to answer..."
+            ok=0
+            for i in $(seq 1 30); do
+              if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then ok=1; break; fi
+              sleep 2
+            done
+            if [ "$ok" != 1 ]; then
+              systemctl --no-pager --full status charity.service || true
+              exit 1
+            fi
+
+            rm -f "$FLAG"
+            echo "Maintenance mode off: the app is open again."
+            systemctl --no-pager --full status charity.service | head -5
 
             echo "Deployment completed successfully!"

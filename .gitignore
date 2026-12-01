@@ -35,3 +35,6 @@ project_plan_extracted.txt
 
 # Local proof/file uploads (never commit member files)
 app/uploads/
+
+# maintenance flag written by the deploy
+MAINTENANCE
