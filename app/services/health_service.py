@@ -34,10 +34,16 @@ REPO_DIR = Path(__file__).resolve().parents[2]
 
 def backup_status() -> dict:
     marker = Path(os.getenv("WIPE_BACKUP_MARKER", os.path.join(BACKUP_ROOT, "last_ok")))
-    out = {"installed": marker.exists(), "last_ok_at": None, "age_hours": None, "detail": None,
+    # os.path.exists/getmtime, not Path.exists: on Python 3.11 Path.exists raises when the
+    # folder can't be read (e.g. /root as a non-root user) instead of returning False.
+    try:
+        mtime = os.path.getmtime(marker)
+    except OSError:
+        mtime = None
+    out = {"installed": mtime is not None, "last_ok_at": None, "age_hours": None, "detail": None,
            "drive": None, "drive_at": None, "ok": False}
-    if marker.exists():
-        at = datetime.fromtimestamp(marker.stat().st_mtime)
+    if mtime is not None:
+        at = datetime.fromtimestamp(mtime)
         out["last_ok_at"] = at.isoformat(timespec="minutes")
         out["age_hours"] = round((datetime.now() - at).total_seconds() / 3600, 1)
         try:
