@@ -1,5 +1,37 @@
 # API Changelog
 
+## 2026-11-28
+
+### Community page
+- `GET /challans/community-passbook?year=` (any signed-in user): `{year, opening_balance, closing_balance, total_in, total_spent, months: [{month, opening, fees_in, donations_in, money_in, spent, closing}]}` up to the current month. Approved challans in (by `approved_at`, else `created_at`), approved fund use out (by `date`): the same rule as `/fund-utilizations/summary`, so this year's closing balance equals `available_balance`.
+- `GET /challans/community-paid-this-month` (any signed-in user): `{month, members, paid, being_checked}`, counts only. Members = active monthly members with a fee; paid = approved monthly challan this month; being checked = handed in (shared `submitted_clause`) and not yet approved.
+- `GET /fund-utilizations/` no longer sends `recipient` to members (staff still get it).
+
+### Health, data quality, outreach, settings history (read-only)
+- `GET /admin/health` (superadmins): checks `[{key, label, state: ok|warn|bad, detail, fix}]` for duplicates, members waiting for approval, nightly backup (`/root/backups/last_ok`, env `WIPE_BACKUP_MARKER` / `BACKUP_ROOT`) and Google Drive copy (latest `logs/daily_*.log`), web push, WhatsApp, the scheduler, superadmins without a passkey, staff without a member record; plus `server: {commit, date}` (git). `{checks, server, bad, warn}`.
+- `GET /admin/backup-status` (superadmins): the backup part on its own.
+- `GET /admin/data-health` (staff): active members with no phone, no monthly fee (monthly members), a phone shared with another member, or no name. `{groups: [{key, title, hint, items}], total, members_checked}`.
+- `GET /admin/not-using-app` (staff): active members with no login (`/activate` message) or a login never used (`last_seen_at` empty), each with a free `wa.me` link; `activation_enabled`.
+- `GET /admin/settings-history?key=` (admins): `{items: [{at, key, from, to, reset, by}]}` from the `app_settings_update` / `app_settings_reset` audit rows.
+
+### Admin time savers (no new services)
+- `GET /admin/review-queue` (staff): every payment waiting to be checked (single payments not in a bulk payment, and bulk payments), oldest first, with what the approve screen needs and `blocked_reason` when the viewer may not approve it (own member record, entered or collected it, created the bulk payment, moved it back or changed it since; executives). `{items, count, can_check}`.
+- `GET /admin/search?q=` (staff, 2+ characters): members by name, member ID, username or phone (4+ digits); payments by payment number, bank reference or `CH-<id>` (one row per bulk payment). `{members, payments, q}`.
+- `GET /admin/remind-dues?min_months=2` (preview) and `POST /admin/remind-dues` `{min_months}` (staff): app notification "Payment reminder" (link `/Challans?pay=1`) to every active member owing that many months, at most once a day each (`nudge_logs` key `dues-remind:<member>:<date>`); each row has `has_app_notifications` and a free `wa.me` link with the message. Audit `dues_reminder_sent`.
+- `GET /admin/monthly-summary?month=YYYY-MM` (admins; default last month): collected (approved, by date received) and paying members, waiting now, owed now, fund use. On the 1st from 09:00 IST admins get it once as a notification (scheduler; key `monthly-summary:<month>`).
+
+### Fingerprint / face sign-in (passkeys)
+- New table `passkey_credentials` (public key only). New dependency `webauthn==2.7.1`.
+- `GET /auth/passkeys`, `POST /auth/passkeys/register/options`, `POST /auth/passkeys/register` `{credential, challenge_token, label?}`, `DELETE /auth/passkeys/{id}` (own only) - signed in.
+- `POST /auth/passkeys/login/options` and `POST /auth/passkeys/login` `{credential, challenge_token}` (public) -> the same `TokenResponse` as a password sign-in, always "stay signed in" (remember-me token: stops working when the password changes or the account is deactivated). Same checks as a password sign-in (inactive 403, waiting for approval 403).
+- Only the app's own web addresses (`ALLOWED_ORIGINS`) may ask (else 400); the passkey is bound to that host (optional `PASSKEY_RP_ID` env to share one across sub-domains). User verification (fingerprint / face / PIN) is required. Challenges are 5-minute tokens signed with a separate key, never usable as sign-in tokens. Audit `passkey_added`, `passkey_removed`.
+
+### Several months: what was saved
+- `POST /challans/multi` now also returns `items: [{id, month, amount, challan_no}]` (sorted by month): the member's pay screen shows these, not what the phone assumed.
+
+### WhatsApp reminder (off until set up)
+- New settings: `whatsapp_payment_reminders` (bool, off), `whatsapp_reminder_template` (approved Meta template name), `whatsapp_template_language` (default `en`). When on and a template is set, the monthly reminder is also sent as that template with 4 body values: member name, month, amount, Pay now link (`/Challans?pay=1`). The old plain-text WhatsApp reminder (which Meta does not deliver outside a 24-hour chat) is no longer sent. `Check-WhatsApp-Setup.cmd` shows what is set on the server (no secrets printed).
+
 ## 2026-11-24
 
 ### Who is who (staff)

@@ -14,7 +14,7 @@ from app.schemas import (
     FundUtilizationReasonAction,
 )
 from app.services.notification_service import NotificationService
-from app.utils import get_current_admin, get_current_user
+from app.utils import get_current_admin, get_current_user, is_staff
 from app.utils.audit import log_audit
 from app.utils.permissions import assert_different_actor, assert_not_own_user, require_reason
 
@@ -124,7 +124,12 @@ def list_fund_utilizations(
     if status_filter:
         query = query.filter(FundUtilization.status == status_filter)
     records = query.order_by(FundUtilization.date.desc()).offset(skip).limit(limit).all()
-    return [_to_response(r) for r in records]
+    out = [_to_response(r) for r in records]
+    if not is_staff(_current_user):
+        # Members see what the money was for, not who received it (directory rule: names only).
+        for row in out:
+            row.recipient = None
+    return out
 
 
 @router.get("/{fund_utilization_id}", response_model=FundUtilizationResponse)

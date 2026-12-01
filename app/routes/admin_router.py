@@ -1,4 +1,6 @@
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from typing import Optional
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 import json
@@ -1242,3 +1244,101 @@ def staff_directory(
         })
     rows.sort(key=lambda r: (order.get(r["role"], 9), str(r["name"] or "").lower()))
     return {"items": rows, "count": len(rows)}
+
+
+# ------------------------------------------------------------------
+# ADMIN TIME SAVERS: review queue, search, remind everyone who owes, monthly summary
+# ------------------------------------------------------------------
+class RemindDuesIn(BaseModel):
+    min_months: int = 2
+
+
+@router.get("/review-queue")
+def get_review_queue(current_user: dict = Depends(get_current_staff), db: Session = Depends(get_db)):
+    """Every payment waiting to be checked, oldest first, with blocked_reason when this admin
+    may not approve it (own payment, entered or collected it, moved it back)."""
+    from app.services import admin_tools
+
+    return admin_tools.review_queue(db, current_user)
+
+
+@router.get("/search")
+def admin_search(q: str = Query(default="", max_length=80), current_user: dict = Depends(get_current_staff),
+                 db: Session = Depends(get_db)):
+    """One box: member name, member ID, phone, payment number, bank reference (UTR) or CH-<id>."""
+    from app.services import admin_tools
+
+    return admin_tools.search(db, q)
+
+
+@router.get("/remind-dues")
+def preview_remind_dues(min_months: int = Query(default=2, ge=1, le=24),
+                        current_user: dict = Depends(get_current_staff), db: Session = Depends(get_db)):
+    from app.services import admin_tools
+
+    return admin_tools.remind_dues(db, current_user, min_months=min_months, send=False)
+
+
+@router.post("/remind-dues")
+def send_remind_dues(payload: RemindDuesIn, current_user: dict = Depends(get_current_staff), db: Session = Depends(get_db)):
+    """App notification to every active member owing min_months+ months (once a day each).
+    Members without app notifications come back with a free WhatsApp chat link."""
+    from app.services import admin_tools
+
+    return admin_tools.remind_dues(db, current_user, min_months=payload.min_months, send=True)
+
+
+@router.get("/monthly-summary")
+def get_monthly_summary(month: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}$"),
+                        current_user: dict = Depends(get_current_admin), db: Session = Depends(get_db)):
+    from app.services import admin_tools
+    from app.utils.timezone import today_business
+
+    if not month:
+        month = (today_business().replace(day=1) - timedelta(days=1)).strftime("%Y-%m")
+    return admin_tools.month_summary(db, month)
+
+
+
+# ------------------------------------------------------------------
+# HEALTH, DATA QUALITY, MEMBERS NOT USING THE APP, SETTINGS HISTORY (read-only)
+# ------------------------------------------------------------------
+@router.get("/health")
+def get_health_checks(current_user: dict = Depends(get_current_superadmin), db: Session = Depends(get_db)):
+    """Green / red checks: duplicates, waiting members, backups, push, WhatsApp, scheduler,
+    superadmins without fingerprint sign-in, staff without a member record; plus the server version."""
+    from app.services import health_service
+
+    return health_service.checks(db)
+
+
+@router.get("/backup-status")
+def get_backup_status(current_user: dict = Depends(get_current_superadmin)):
+    from app.services import health_service
+
+    return health_service.backup_status()
+
+
+@router.get("/data-health")
+def get_data_health(current_user: dict = Depends(get_current_staff), db: Session = Depends(get_db)):
+    """Active members with missing or doubtful details (no phone, no fee, shared phone, no name)."""
+    from app.services import health_service
+
+    return health_service.data_health(db)
+
+
+@router.get("/not-using-app")
+def get_members_not_using_app(current_user: dict = Depends(get_current_staff), db: Session = Depends(get_db)):
+    """Active members with no login, or a login never used, each with a free WhatsApp invite link."""
+    from app.services import health_service
+
+    return health_service.not_using_app(db)
+
+
+@router.get("/settings-history")
+def get_settings_history(key: Optional[str] = Query(default=None, max_length=80),
+                         current_user: dict = Depends(get_current_admin), db: Session = Depends(get_db)):
+    """Who changed a setting, from what to what (from the audit log)."""
+    from app.services import health_service
+
+    return health_service.settings_history(db, key)
