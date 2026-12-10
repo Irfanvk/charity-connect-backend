@@ -1,5 +1,5 @@
-"""Joining by invite without re-typing: existing members confirm with the last 4 digits of their
-mobile, new members get the invite's contacts, and mobiles written differently still match."""
+"""Joining by invite without re-typing: existing members confirm with their full mobile (matching
+the one on record), new members get the invite's contacts, and mobiles written differently still match."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -60,7 +60,7 @@ def test_preview_for_existing_and_new_member(db):
     old = InviteService.signup_preview(db, db.query(Invite).filter_by(invite_code="INV-OLD001").one())
     assert old["registration_mode"] == "existing_member" and old["has_account"] is False
     assert old["member"] == {"full_name": "Latheef Haji Universal", "member_code": "MEM-0045",
-                             "phone_hint": "+971 ••••• 4567", "email_hint": None, "check": "phone_last4",
+                             "phone_hint": "+971 ••••• 4567", "email_hint": None, "check": "phone_full",
                              "needs_location": True}
     new = InviteService.signup_preview(db, db.query(Invite).filter_by(invite_code="INV-NEW001").one())
     assert new == {"registration_mode": "new_member", "invite_email": None, "invite_phone": "+966560000001"}
@@ -79,14 +79,15 @@ def _existing(**kw):
     return UserRegisterWithInvite(**base)
 
 
-def test_existing_member_joins_with_last_four_digits(db):
-    with pytest.raises(HTTPException) as e:
-        AuthService.register_with_invite(db, _existing(verify="1111"))
-    assert "last 4 digits" in e.value.detail
+def test_existing_member_joins_with_full_mobile(db):
+    for wrong in ("4567", "1111", "+971501234568", "501234560", "+971 55 123 4567"):  # last 4 alone, another number, same ending
+        with pytest.raises(HTTPException) as e:
+            AuthService.register_with_invite(db, _existing(verify=wrong))
+        assert "not the mobile number the committee has" in e.value.detail and "ends in 4567" in e.value.detail
     with pytest.raises(HTTPException) as e:
         AuthService.register_with_invite(db, _existing())  # no check at all
-    assert "last 4 digits" in e.value.detail
-    user = AuthService.register_with_invite(db, _existing(verify="4567", full_name="Latheef H Universal"))
+    assert "full mobile number" in e.value.detail
+    user = AuthService.register_with_invite(db, _existing(verify="050 123 4567", full_name="Latheef H Universal"))
     assert user.id == db.offline.id and user.is_active and user.username == "latheef"
     assert user.phone == ON_RECORD  # the committee's number is kept, not the invite's local form
     member = db.query(Member).filter_by(user_id=user.id).one()
@@ -99,7 +100,7 @@ def test_existing_member_who_already_has_an_account_is_sent_to_login(db):
     db.offline.is_active = True
     db.commit()
     with pytest.raises(HTTPException) as e:
-        AuthService.register_with_invite(db, _existing(verify="4567"))
+        AuthService.register_with_invite(db, _existing(verify="+971 50 123 4567"))
     assert e.value.status_code == 409 and "already has an account" in e.value.detail
 
 
@@ -117,3 +118,9 @@ def test_new_member_needs_no_contacts_typed(db):
         AuthService.register_with_invite(db, UserRegisterWithInvite(
             invite_code="INV-NEW001", username="other", password="Abcdefg1!x", phone="+966560000099",
             full_name="X", country="SA", city="Riyadh", monthly_amount=300))
+
+
+@pytest.mark.parametrize("typed", ["+971501234567", "+971 50 123 4567", "00971501234567", "971-50-1234567", "0501234567", "501234567"])
+def test_full_mobile_written_any_usual_way(db, typed):
+    user = AuthService.register_with_invite(db, _existing(verify=typed))
+    assert user.id == db.offline.id

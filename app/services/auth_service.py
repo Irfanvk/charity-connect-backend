@@ -7,7 +7,7 @@ from app.utils.message_format import with_islamic_greeting
 from fastapi import HTTPException, status
 from datetime import datetime, timedelta
 from app.services.settings_service import get_setting, welcome_content
-from app.utils.phones import find_users_by_phone, last_digits, phone_digits, phones_match
+from app.utils.phones import find_users_by_phone, last_digits, phones_match
 
 WELCOME_MESSAGE = with_islamic_greeting(
     "Your account is ready. Complete your profile and begin your charity journey."
@@ -337,18 +337,21 @@ class AuthService:
     @staticmethod
     def _check_it_is_them(user: User, registration: UserRegisterWithInvite,
                           typed_email: str | None, typed_phone: str | None) -> None:
-        """An existing member proves it is them with the last 4 digits of the mobile on record
-        (or the email on record when there is no mobile). Older app versions send the full
-        mobile/email instead, which (having matched the invite) is accepted too."""
+        """An existing member proves it is them with their FULL mobile number, matching the one on
+        record (written any usual way: +971 50 123 4567, 00971..., or the local 050...). The last
+        4 digits alone are not enough: the sign-up page already shows them as a hint. When there is
+        no mobile on record, the email on record. Older app versions send the full mobile/email in
+        phone/email instead, which is accepted too."""
         verify = str(registration.verify or "").strip()
         if verify:
             if user.phone:
-                digits = phone_digits(verify)
-                if (len(digits) == 4 and digits == last_digits(user.phone)) or phones_match(verify, user.phone):
+                if phones_match(verify, user.phone):
                     return
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Those are not the last 4 digits of the mobile number the committee has for you.",
+                    detail=f"That is not the mobile number the committee has for you (it ends in "
+                           f"{last_digits(user.phone)}). Type the whole number with the country code, "
+                           f"for example +971 50 123 4567.",
                 )
             if user.email and verify.lower() == user.email.lower():
                 return
@@ -362,7 +365,7 @@ class AuthService:
             return
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please enter the last 4 digits of your mobile number to confirm it is you.",
+            detail="Please enter your full mobile number to confirm it is you.",
         )
 
     @staticmethod

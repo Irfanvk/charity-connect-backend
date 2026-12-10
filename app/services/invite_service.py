@@ -91,7 +91,7 @@ class InviteService:
 
         New member: the email/mobile the admin typed, to fill in (locked) on the form.
         Existing member: name and member ID, the contacts on record partly hidden, which check
-        proves it is them (last 4 digits of the mobile, or the email when there is no mobile),
+        proves it is them (the full mobile matching the one on record, or the email when there is no mobile),
         and whether their country/city is still missing."""
         user = InviteService._find_existing_member_user_for_invite(db, invite)
         if user is None:
@@ -105,7 +105,7 @@ class InviteService:
                 "member_code": m.member_code,
                 "phone_hint": mask_phone(user.phone),
                 "email_hint": mask_email(user.email),
-                "check": "phone_last4" if user.phone else "email",
+                "check": "phone_full" if user.phone else "email",
                 "needs_location": not (m.country and (m.city or "").strip()),
             },
         }
