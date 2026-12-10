@@ -1,5 +1,12 @@
 # API Changelog
 
+## 2026-12-10
+
+### Invite sign-up: full mobile number instead of the last 4 digits
+- `GET` invite sign-up preview (existing member): `member.check` is now `"phone_full"` (was `"phone_last4"`) when there is a mobile on record; `"email"` is unchanged. `phone_hint` still shows the country code and last 4 digits.
+- `POST` register with invite: `verify` must be the member's **whole mobile**, matching the one on record however it is written (`+971 50 123 4567`, `00971...`, `971-50-...`, local `050...`). The last 4 digits alone are now refused (**400** "That is not the mobile number the committee has for you (it ends in 4567). Type the whole number with the country code..."). No `verify`: "Please enter your full mobile number to confirm it is you." The full mobile in `phone` (older apps) still works.
+- Deploy the app first (it asks for the full number for both `phone_last4` and `phone_full`), then this.
+
 ## 2026-12-01
 
 ### Maintenance mode

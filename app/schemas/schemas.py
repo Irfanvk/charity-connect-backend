@@ -89,7 +89,7 @@ class UserRegisterWithInvite(BaseModel):
     country: Optional[str] = None
     city: Optional[str] = None
     monthly_amount: Optional[float] = 0.0
-    # Existing member joining: last 4 digits of the mobile on record (or the email on record when
+    # Existing member joining: their full mobile, matching the one on record (or the email on record when
     # there is no mobile), instead of re-typing their contacts.
     verify: Optional[str] = None
 
