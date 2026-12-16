@@ -7,6 +7,7 @@ from app.schemas import CampaignCreate, CampaignResponse, CampaignUpdate, Campai
 from app.services import CampaignService, ChallanService, MemberService
 from app.services.import_job_service import ImportJobService
 from app.utils import get_current_user, get_current_admin, get_current_superadmin, log_audit
+from app.utils import storage_paths
 from app.utils.file_handler import save_file, validate_file
 from app.models.models import Campaign, ChallanType, ChallanStatus
 from typing import List
@@ -308,7 +309,9 @@ async def upload_campaign_image(
     if ext not in ("jpg", "jpeg", "png", "webp"):
         raise HTTPException(status_code=400, detail="Only JPG, PNG, or WebP images are allowed")
 
-    saved_path = save_file(content, "campaign-images", file.filename)
+    label = storage_paths.campaign_label(campaign_id, getattr(campaign, "title", None))
+    saved_path = save_file(content, storage_paths.campaign_folder(campaign_id, getattr(campaign, "title", None)),
+                           file.filename, name_hint=label)
     image_url = saved_path if saved_path.startswith("http") else f"/{saved_path}"
 
     db_campaign = db.query(Campaign).filter(Campaign.id == campaign_id).first()

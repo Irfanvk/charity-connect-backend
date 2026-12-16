@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services import banner_service
 from app.utils.auth import get_current_user
+from app.utils import storage_paths
 from app.utils.file_handler import save_file, validate_file
 
 router = APIRouter(prefix="/banners", tags=["Banners"])
@@ -75,5 +76,5 @@ async def upload_banner_image(file: UploadFile = File(...), current_user: dict =
         validate_file(content, file.filename, max_size_mb=MAX_IMAGE_MB)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    saved = save_file(content, "banners", file.filename)
+    saved = save_file(content, storage_paths.BANNERS, file.filename, name_hint=storage_paths.dated("banner"))
     return {"image_url": saved if saved.startswith("http") else f"/{saved}"}
