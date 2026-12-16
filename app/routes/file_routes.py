@@ -2,6 +2,7 @@ from fastapi import APIRouter, UploadFile, File, HTTPException, Depends
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.services.settings_service import get_setting
+from app.utils import storage_paths
 from app.utils.file_handler import validate_file, save_file, delete_file, save_pending_avatar
 from app.utils.auth import get_current_user, get_current_superadmin
 
@@ -105,7 +106,7 @@ async def upload_branding_image(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 
-    saved_path = save_file(content, "branding", file.filename)
+    saved_path = save_file(content, storage_paths.BRANDING, file.filename, name_hint=storage_paths.dated("branding"))
     return {"file_url": _build_url(saved_path), "filename": saved_path.split("/")[-1]}
 
 

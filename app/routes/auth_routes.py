@@ -11,6 +11,7 @@ from app.schemas import UserLogin, UserRegisterWithInvite, UserResponse, TokenRe
 from app.services import AuthService
 from app.utils import create_access_token, get_current_user, log_audit
 from app.utils.auth import password_fingerprint
+from app.utils import storage_paths
 from app.utils.file_handler import save_file, validate_file, delete_file
 from app.config import settings
 from app.services.settings_service import get_setting
@@ -322,7 +323,9 @@ async def upload_avatar(
     from app.models.models import Member
 
     code = db.query(Member.member_code).filter(Member.user_id == current_user["user_id"]).scalar()
-    saved_path = save_file(content, "avatars", file.filename, name_hint=code or f"user{current_user['user_id']}")
+    label = storage_paths.member_label(code, current_user["user_id"])
+    saved_path = save_file(content, storage_paths.member_folder(code, current_user["user_id"]), file.filename,
+                           name_hint=f"{label}-{storage_paths.PHOTO}")
     avatar_url = saved_path if saved_path.startswith("http") else f"/{saved_path}"
 
     user = db.query(User).filter(User.id == current_user["user_id"]).first()

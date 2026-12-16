@@ -21,6 +21,7 @@ How the app applies them:
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime
 
 from fastapi import HTTPException
@@ -32,6 +33,7 @@ from app.models.models import ChallanType, UserRole
 from app.services import report_service as rs
 from app.services.notification_service import NotificationService
 from app.services.settings_service import get_setting
+from app.utils import storage_paths
 from app.utils.admin_codes import actor_label_for, actor_labels
 from app.utils.timezone import today_business
 
@@ -254,6 +256,39 @@ def _documents(raw: list[dict]) -> list[dict]:
     return out
 
 
+logger = logging.getLogger(__name__)
+
+
+def _file_documents(db: Session, claim: ReliefClaim, member_code: str | None) -> None:
+    """Move the claim's uploaded files to relief/RC-0007/ named RC-0007-MEM-0012-<kind>-xxxx
+    (best effort, after the claim is saved). A file another claim also uses keeps its link."""
+    from app.services import proof_service
+
+    folder, ref = storage_paths.relief_folder(claim.id), storage_paths.relief_ref(claim.id)
+    who = storage_paths.member_label(member_code)
+
+    def shared(url: str) -> bool:
+        return bool(db.query(ReliefClaim.id).filter(
+            ReliefClaim.id != claim.id,
+            or_(ReliefClaim.documents.contains(url), ReliefClaim.paid_receipt_url == url)).first())
+
+    def move(url: str | None, what: str) -> str | None:
+        if not url or shared(url):
+            return url
+        return proof_service.move_upload(db, url, folder, f"{ref}-{who}-{storage_paths.safe(what)}")
+
+    docs = json.loads(claim.documents or "[]")
+    for doc in docs:
+        doc["url"] = move(doc.get("url"), doc.get("kind") or "document")
+    claim.documents = json.dumps(docs)
+    claim.paid_receipt_url = move(claim.paid_receipt_url, "paid-receipt")
+    try:
+        db.commit()
+    except Exception:  # the claim itself is saved; only the file names are left as they were
+        db.rollback()
+        logger.exception("Could not save the new file names of relief claim %s", claim.id)
+
+
 def create_claim(db: Session, user: dict, data: dict) -> dict:
     _require_admin(user)
     member = db.query(Member).options(joinedload(Member.user)).filter(Member.id == data.get("member_id")).first()
@@ -316,6 +351,7 @@ def create_claim(db: Session, user: dict, data: dict) -> dict:
     _audit(db, user, "relief_claim_create", claim, {"member_id": member.id, "reason": reason, "amount": amount,
                                                     "warnings": check["warnings"]})
     db.commit()
+    _file_documents(db, claim, member.member_code)
 
     name = rs._member_name(member)
     label = REASON_LABEL[reason]
@@ -433,6 +469,8 @@ def mark_paid(db: Session, user: dict, claim_id: int, data: dict) -> dict:
                                                   "reference": claim.paid_reference})
     db.commit()
     member = db.query(Member).filter(Member.id == claim.member_id).first()
+    if receipt:
+        _file_documents(db, claim, member.member_code if member else None)
     _notify(db, member.user_id if member else None, "Relief paid",
             f"Your relief of {_inr(claim.amount)} was paid on {paid_on:%d %b %Y}"
             " by the committee.", claim, ntype="success", link="/Relief")

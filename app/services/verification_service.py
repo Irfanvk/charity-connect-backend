@@ -97,6 +97,18 @@ def apply(db: Session, verification: Optional[Verification], challans: list[Chal
         raise HTTPException(status_code=400, detail="The bank record must be a file uploaded through the app.")
     method = normalize_payment_method(verification.payment_method)
 
+    if record:
+        # Name the file after the payment: payments/<year>/PG-2026-0042-bank-record-xxxx
+        from app.services import proof_service
+        from app.utils import storage_paths
+
+        number = (group.challan_no if group is not None else None) or next(
+            (c.challan_no for c in challans if c.challan_no), None) or (f"CH-{challans[0].id}" if challans else None)
+        own_proofs = {c.proof_path for c in challans} | ({group.proof_file_id} if group is not None else set())
+        if number and record not in own_proofs:  # the proof itself keeps its name
+            record = proof_service.move_upload(db, record, storage_paths.payment_folder(number),
+                                               f"{number}-bank-record", own_number=number)
+
     targets = list(challans) + ([group] if group is not None else [])
     for target in targets:
         if verification.received_on:

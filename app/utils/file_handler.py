@@ -11,6 +11,7 @@ import cloudinary
 import cloudinary.uploader
 
 from app.config import settings
+from app.utils import storage_paths
 
 
 def _safe_extension(filename: str) -> str:
@@ -176,16 +177,19 @@ def signed_url(url: str | None, seconds: int = SIGNED_LINK_SECONDS) -> str | Non
         return None
 
 
-def rename_file(url: str | None, name_hint: str | None) -> str | None:
+def rename_file(url: str | None, name_hint: str | None, folder: str | None = None) -> str | None:
     """Best effort: give an uploaded Cloudinary file a name after what it belongs to
-    (e.g. the payment number once it is known). Returns the new URL, or the old one."""
+    (e.g. the payment number once it is known), and move it to ``folder`` (a folder from
+    app.utils.storage_paths, inside CLOUDINARY_FOLDER) when given. Returns the new URL, or the old one."""
     parts = cloudinary_parts(url)
     hint = safe_name(name_hint)
     if not parts or not hint or not _configure_cloudinary():
         return url
-    folder, _, current = parts["public_id"].rpartition("/")
-    if current.startswith(f"{hint}-"):
+    current_folder, _, current = parts["public_id"].rpartition("/")
+    target_folder = f"{settings.CLOUDINARY_FOLDER}/{folder.strip('/')}" if folder else current_folder
+    if current.startswith(f"{hint}-") and current_folder == target_folder:
         return url
+    folder = target_folder
     suffix = ".pdf" if parts["resource_type"] == "raw" and current.lower().endswith(".pdf") else ""
     to_id = f"{folder}/{hint}-{uuid4().hex[:8]}{suffix}"
     try:
@@ -238,10 +242,15 @@ def delete_file(public_url: str) -> bool:
 # ---------------------------------------------------------------------------
 # Pending (temporary) avatars
 #
-# Member avatar uploads are stored under `avatars_pending/` until an admin
-# approves the profile-update request. Approval moves the file to `avatars/`;
-# rejection, cancellation or replacement by a newer upload deletes it.
+# A member's new photo waits for an admin to approve the profile-update request:
+#   members/MEM-0012/MEM-0012-photo-waiting-<random>.jpg
+# Approval renames it to members/MEM-0012/MEM-0012-photo-<random>.jpg; rejection,
+# cancellation or replacement by a newer upload deletes it. Photos uploaded before
+# 2026-12 waited in `avatars_pending/` and moved to `avatars/`; both are still understood.
 # ---------------------------------------------------------------------------
+
+_WAITING_MARK = f"-{storage_paths.WAITING_PHOTO}-"
+
 
 def is_pending_avatar_url(public_url: str | None) -> bool:
     """True when the URL points at a temporary (not yet approved) avatar upload."""
@@ -250,14 +259,31 @@ def is_pending_avatar_url(public_url: str | None) -> bool:
     url = str(public_url)
     if "cloudinary.com" in url:
         public_id = _cloudinary_public_id(url) or ""
-        return public_id.startswith(f"{settings.CLOUDINARY_FOLDER}/{PENDING_AVATAR_SUBFOLDER}/")
-    return url.lstrip("/").startswith(f"uploads/{PENDING_AVATAR_SUBFOLDER}/")
+        if public_id.startswith(f"{settings.CLOUDINARY_FOLDER}/{PENDING_AVATAR_SUBFOLDER}/"):
+            return True
+        return (public_id.startswith(f"{settings.CLOUDINARY_FOLDER}/{storage_paths.MEMBERS}/")
+                and _WAITING_MARK in public_id.rsplit("/", 1)[-1])
+    rel = url.lstrip("/")
+    if rel.startswith(f"uploads/{PENDING_AVATAR_SUBFOLDER}/"):
+        return True
+    return rel.startswith(f"uploads/{storage_paths.MEMBERS}/") and _WAITING_MARK in rel.rsplit("/", 1)[-1]
 
 
 def save_pending_avatar(file_content: bytes, filename: str, name_hint: str | None = None) -> str:
-    """Store an avatar in the temporary pending folder and return its URL (named by member ID)."""
-    return save_file(file_content, PENDING_AVATAR_SUBFOLDER, filename, tags=[PENDING_AVATAR_TAG],
-                     name_hint=name_hint)
+    """Store a photo waiting for approval in the member's folder and return its URL.
+    ``name_hint`` is the member ID (or userN for accounts without one)."""
+    label = safe_name(name_hint) or "no-member-id"
+    return save_file(file_content, f"{storage_paths.MEMBERS}/{label}", filename, tags=[PENDING_AVATAR_TAG],
+                     name_hint=f"{label}-{storage_paths.WAITING_PHOTO}")
+
+
+def _approved_id(from_id: str) -> str:
+    """The name a waiting photo gets once approved."""
+    pending_prefix = f"{settings.CLOUDINARY_FOLDER}/{PENDING_AVATAR_SUBFOLDER}/"
+    if from_id.startswith(pending_prefix):  # uploaded before 2026-12
+        return f"{settings.CLOUDINARY_FOLDER}/{PERMANENT_AVATAR_SUBFOLDER}/{from_id[len(pending_prefix):]}"
+    folder, _, name = from_id.rpartition("/")
+    return f"{folder}/{name.replace(_WAITING_MARK, f'-{storage_paths.PHOTO}-', 1)}"
 
 
 def promote_pending_avatar(public_url: str) -> str:
@@ -274,8 +300,7 @@ def promote_pending_avatar(public_url: str) -> str:
         if not _configure_cloudinary():
             raise RuntimeError("Cloudinary is not configured")
         from_id = _cloudinary_public_id(public_url)
-        pending_prefix = f"{settings.CLOUDINARY_FOLDER}/{PENDING_AVATAR_SUBFOLDER}/"
-        to_id = f"{settings.CLOUDINARY_FOLDER}/{PERMANENT_AVATAR_SUBFOLDER}/{from_id[len(pending_prefix):]}"
+        to_id = _approved_id(from_id)
         try:
             result = cloudinary.uploader.rename(
                 from_id, to_id, resource_type="image", overwrite=False, invalidate=True
@@ -291,6 +316,11 @@ def promote_pending_avatar(public_url: str) -> str:
     source = _local_upload_path(public_url)
     if not source or not source.exists():
         raise RuntimeError("Pending avatar file not found")
+    if _WAITING_MARK in source.name:
+        target = source.with_name(source.name.replace(_WAITING_MARK, f"-{storage_paths.PHOTO}-", 1))
+        source.replace(target)
+        rel = target.relative_to((Path(__file__).parent.parent).resolve()).as_posix()
+        return f"/{rel}"
     target_dir = Path(__file__).parent.parent / "uploads" / PERMANENT_AVATAR_SUBFOLDER
     target_dir.mkdir(parents=True, exist_ok=True)
     source.replace(target_dir / source.name)

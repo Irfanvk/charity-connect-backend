@@ -295,8 +295,10 @@ def record_payment(
             proof_service.mark_group(db, group, created, proof_path)
         else:
             sha = proof_service.sha_for_ref(db, proof_path)
+            new_ref = proof_service.name_after(db, proof_path, payment_no)  # a file chosen beforehand
             for challan in created:
-                proof_service.mark_challan(db, challan, sha, ref=proof_path)
+                challan.proof_path = new_ref
+                proof_service.mark_challan(db, challan, sha, ref=new_ref)
     db.commit()
     for challan in created:
         db.refresh(challan)

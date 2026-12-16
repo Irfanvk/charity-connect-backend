@@ -52,7 +52,7 @@ def _challan(db, member_id, month, **over):
 def test_names_and_privacy(db):
     assert proof_service.member_hint(db, 2).startswith("MEM-0001-")
     ref, sha = proof_service.store_proof(db, b"image", "a.png", user_id=2, name_hint="PG-2627-0001")
-    assert db.saved[-1] == {"name_hint": "PG-2627-0001", "private": True, "subfolder": "proofs"}
+    assert db.saved[-1] == {"name_hint": "PG-2627-0001", "private": True, "subfolder": "payments/2026-27"}
     assert db.query(ProofFile).filter_by(ref=ref).one().sha256 == sha == fh.file_sha256(b"image")
     assert fh.safe_name("PG 2627/0001") == "PG-2627-0001"
 
@@ -74,7 +74,7 @@ def test_same_file_on_another_payment_is_flagged(db):
 
 
 def test_bulk_payment_fingerprint_from_earlier_upload(db, monkeypatch):
-    monkeypatch.setattr(proof_service, "rename_file", lambda url, hint: url.replace("MEM", hint))
+    monkeypatch.setattr(proof_service, "rename_file", lambda url, hint, folder=None: url.replace("MEM", hint))
     old = _challan(db, 10, "2026-07", challan_no="PG-2627-0001")
     ref, sha = proof_service.store_proof(db, b"transfer", "t.png", user_id=2, name_hint="MEM-0001-20261120")
     proof_service.mark_challan(db, old, sha)

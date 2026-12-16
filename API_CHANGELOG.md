@@ -1,5 +1,20 @@
 # API Changelog
 
+## 2026-12-16
+
+### Uploaded files: a folder per task and names that say what they belong to
+- No request or response shape changes; only the Cloudinary names inside the returned links change (`app/utils/storage_paths.py`):
+  `members/MEM-0012/MEM-0012-photo-…` (and `…-photo-waiting-…` until approved), `payments/2026/PG-2026-0042-…`
+  (older Aug–Jul numbers in `payments/2025-26/`), `payments/2026/PG-2026-0042-bank-record-…`,
+  `relief/RC-0007/RC-0007-MEM-0012-<document kind>-…`, `campaigns/CMP-0003-<title>/…`, `banners/banner-<date>-…`,
+  `app-branding/branding-<date>-…`.
+- A file uploaded with `POST /files/upload` before its payment or relief claim exists is moved to that payment's or
+  claim's folder when it is attached (bulk/multi-month payments, admin-recorded payments, bank records, relief documents
+  and paid receipts). A file another payment or claim already uses is never moved.
+- Photos waiting for approval from before this change (`avatars_pending/`) are still recognised.
+- Files uploaded earlier are renamed on the server with `vps-tools/Rename-Cloudinary-Files.cmd` (links in the database
+  updated in the same step, an audit-log entry `file_renamed` per file). Deploy this first.
+
 ## 2026-12-10
 
 ### Invite sign-up: full mobile number instead of the last 4 digits
