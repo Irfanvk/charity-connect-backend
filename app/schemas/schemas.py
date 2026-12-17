@@ -671,6 +671,7 @@ class ChallanResponse(BaseModel):
     entry_source: Optional[str] = None
     challan_no: Optional[str] = None  # real payment number, e.g. PG-2526-0042 (None on older rows)
     proof_duplicate_of: Optional[str] = None  # "Same proof file as ..." when the file was used before
+    proof_utr: Optional[str] = None  # UTR read from the proof screenshot (a hint; admins check it)
 
     @field_validator("proof_path", "bank_record_path", mode="after")
     @classmethod
@@ -971,6 +972,7 @@ class BulkChallanListItem(BaseModel):
     bulk_group_id: str
     challan_no: Optional[str] = None
     proof_duplicate_of: Optional[str] = None
+    proof_utr: Optional[str] = None
     member_id: int
     member_name: Optional[str] = None
     member_email: Optional[str] = None
@@ -1054,6 +1056,7 @@ class BulkChallanDetails(BaseModel):
     bulk_group_id: str
     challan_no: Optional[str] = None
     proof_duplicate_of: Optional[str] = None
+    proof_utr: Optional[str] = None
     member_id: int
     member_name: Optional[str] = None
     member_code: Optional[str] = None
