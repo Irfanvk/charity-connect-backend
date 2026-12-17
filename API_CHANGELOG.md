@@ -1,5 +1,19 @@
 # API Changelog
 
+## 2026-12-17
+
+### The UTR is read from payment screenshots
+- Every proof image uploaded (`POST /files/upload`, proof uploads, admin-recorded payments) is read on the server with
+  Tesseract (`apt install tesseract-ocr`; `TESSERACT_CMD` to point elsewhere). The UTR found (a 12-digit UPI/IMPS
+  reference next to a label such as UTR / UPI Ref No / UPI transaction ID, the only 12-digit number on the receipt, or a
+  NEFT reference after "UTR") is stored on `proof_files.utr` and copied to the payment as `proof_utr`.
+- New field `proof_utr` (string or null) on challan responses, bulk payment list/details and the review list items.
+- `proof_duplicate_of` can now also say `Same UTR 866683878153 as PG-2026-0003 (MEM-0001, Oct 2026)` when another
+  payment that isn't rejected shows the same UTR on its proof, or an admin typed it as its reference (after the
+  existing `Same proof file as ...` part, joined with `; `).
+- Nothing changes for members. No Tesseract, a PDF or an unreadable picture: `proof_utr` stays null, as before.
+- New columns are added on start: `proof_files.utr`, `challans.proof_utr`, `challan_bulk_groups.proof_utr`.
+
 ## 2026-12-16
 
 ### Uploaded files: a folder per task and names that say what they belong to
