@@ -802,6 +802,8 @@ def get_pending_bulk_operations(
             challan_no=group.challan_no,
             proof_duplicate_of=group.proof_duplicate_of,
             proof_utr=group.proof_utr,
+            proof_paid_on=group.proof_paid_on,
+            proof_amount=group.proof_amount,
             member_id=group.member_id,
             member_name=_member_display_name(member, user),
             member_code=getattr(member, "member_code", None) if member else None,
@@ -881,6 +883,8 @@ def get_bulk_challan_details(
         challan_no=bulk_group.challan_no,
         proof_duplicate_of=bulk_group.proof_duplicate_of,
         proof_utr=bulk_group.proof_utr,
+        proof_paid_on=bulk_group.proof_paid_on,
+        proof_amount=bulk_group.proof_amount,
         member_id=bulk_group.member_id,
         member_name=_member_display_name(member, user),
         member_code=getattr(member, "member_code", None) if member else None,
@@ -993,6 +997,7 @@ def approve_bulk_challans(
                 "verification_note": bulk_group.verification_note,
                 "approved_challan_count": len(approved_ids),
                 "skipped_challan_count": len(challan_ids) - len(approved_ids),
+                **verification_service.approval_log(request, group_challans, bulk_group),
             }),
         ))
         db.commit()

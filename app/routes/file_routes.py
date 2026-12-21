@@ -132,7 +132,8 @@ def proof_link(
     current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """A fresh short-lived link to a payment's proof, for admins or the member it belongs to."""
+    """A fresh short-lived link to a payment's proof, for admins or the member it belongs to,
+    with the proof warning ("Same UTR ... as ...") for staff, so the approve screen always shows it."""
     from app.models.models import BulkChallanGroup, Challan, Member
     from app.utils.file_handler import signed_url
 
@@ -142,15 +143,17 @@ def proof_link(
         group = db.query(BulkChallanGroup).filter(BulkChallanGroup.bulk_group_id == bulk_group_id).first()
         if group is None:
             raise HTTPException(status_code=404, detail="Payment not found")
-        member_id, ref = group.member_id, group.proof_file_id
+        member_id, ref, warning = group.member_id, group.proof_file_id, group.proof_duplicate_of
     elif challan_id is not None:
         challan = db.query(Challan).filter(Challan.id == challan_id).first()
         if challan is None:
             raise HTTPException(status_code=404, detail="Payment not found")
-        member_id, ref = challan.member_id, challan.proof_path
-        if not ref and challan.bulk_group_id:
+        member_id, ref, warning = challan.member_id, challan.proof_path, challan.proof_duplicate_of
+        if challan.bulk_group_id and (not ref or not warning):
             group = db.query(BulkChallanGroup).filter(BulkChallanGroup.bulk_group_id == challan.bulk_group_id).first()
-            ref = group.proof_file_id if group is not None else None
+            if group is not None:
+                ref = ref or group.proof_file_id
+                warning = warning or group.proof_duplicate_of
     else:
         raise HTTPException(status_code=400, detail="challan_id or bulk_group_id is required")
     if role not in ("admin", "superadmin", "executive") and member_id != own_member_id:
@@ -160,4 +163,5 @@ def proof_link(
     url = signed_url(_build_url(str(ref)))
     if not url:
         raise HTTPException(status_code=503, detail="The proof cannot be opened right now. Please try again.")
-    return {"url": url, "expires_in": 1800}
+    staff = role in ("admin", "superadmin", "executive")
+    return {"url": url, "expires_in": 1800, "proof_warning": warning if staff else None}

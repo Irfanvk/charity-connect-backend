@@ -557,6 +557,83 @@ def cancel_many_payments(
     return {"cancelled": len(ids), "challan_ids": ids}
 
 
+PAY_ATTEMPT_REASONS = {
+    "cancelled": "Cancelled it",
+    "failed": "The UPI app said it failed",
+    "balance": "Not enough balance",
+    "declined": "The UPI app declined or blocked it",
+    "limit": "Over the daily limit",
+    "no_app": "The UPI app did not open",
+    "other": "Other",
+}
+PAY_ATTEMPT_OUTCOMES = ("not_paid", "pending")
+PAY_ATTEMPTS_PER_DAY = 20
+
+
+class PayAttempt(BaseModel):
+    challan_ids: List[int]
+    outcome: str
+    reason: Optional[str] = None
+    note: Optional[str] = None
+    app: Optional[str] = None
+
+
+@router.post("/pay-attempt", response_model=dict)
+def record_pay_attempt(
+    payload: PayAttempt,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The member came back from the UPI app and said the payment did NOT go through (with the
+    reason) or is still pending. Only written to the payment's history: nothing is marked paid
+    or changed, and admins still check the bank as usual."""
+    from datetime import datetime, timedelta
+    from app.models.models import AuditLog, Challan as ChallanModel
+    from app.services.challan_state import is_submitted
+
+    outcome = (payload.outcome or "").strip()
+    if outcome not in PAY_ATTEMPT_OUTCOMES:
+        raise HTTPException(status_code=400, detail="Unknown result.")
+    reason = (payload.reason or "").strip() or None
+    note = (payload.note or "").strip()[:200] or None
+    if outcome == "not_paid":
+        if reason not in PAY_ATTEMPT_REASONS:
+            raise HTTPException(status_code=400, detail="Please choose what happened.")
+        if reason == "other" and not note:
+            raise HTTPException(status_code=400, detail="Please write what happened.")
+    else:
+        reason = None
+    app_name = (payload.app or "").strip()[:20] or None
+
+    ids = sorted({int(i) for i in payload.challan_ids or []})
+    if not ids or len(ids) > 36:
+        raise HTTPException(status_code=400, detail="Pick the payment.")
+    member = MemberService.get_member_for_user(db, current_user["user_id"])
+    rows = db.query(ChallanModel).filter(ChallanModel.id.in_(ids)).all()
+    if len(rows) != len(ids) or any(c.member_id != member.id for c in rows):
+        raise HTTPException(status_code=404, detail="Payment not found.")
+    for c in rows:
+        status = getattr(c.status, "value", c.status)
+        if status not in ("generated", "pending") or is_submitted(c):
+            raise HTTPException(status_code=409, detail=(
+                f"{c.challan_no or f'CH-{c.id}'} already has a screenshot or was checked. Please refresh."))
+
+    since = datetime.utcnow() - timedelta(days=1)
+    recent = db.query(AuditLog).filter(
+        AuditLog.action == "challan_pay_attempt", AuditLog.entity_type == "Challan",
+        AuditLog.entity_id == rows[0].id, AuditLog.created_at >= since).count()
+    if recent >= PAY_ATTEMPTS_PER_DAY:
+        raise HTTPException(status_code=429, detail="Too many tries today. Please try again tomorrow or ask an admin.")
+
+    values = {"outcome": outcome, "reason": reason, "reason_text": PAY_ATTEMPT_REASONS.get(reason) if reason else None,
+              "note": note, "app": app_name, "payment_method": "upi"}
+    for c in rows:
+        log_audit(db, user_id=current_user.get("user_id"), action="challan_pay_attempt", entity_type="Challan",
+                  entity_id=c.id, new_values=values)
+    db.commit()
+    return {"saved": True, "outcome": outcome, "reason": values["reason_text"]}
+
+
 @router.get("/moved-back", response_model=dict)
 def get_moved_back_payments(
     current_user: dict = Depends(get_current_staff),
@@ -566,6 +643,32 @@ def get_moved_back_payments(
     from app.services import unfinished_service
 
     return unfinished_service.list_moved_back(db)
+
+
+@router.get("/reference-check", response_model=dict)
+def check_reference(
+    ref: str = Query(..., min_length=1, max_length=100),
+    challan_id: Optional[int] = None,
+    bulk_group_id: Optional[str] = None,
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Was this bank / UPI reference already used for another (not rejected) payment? Lets the
+    approve screen show "approve anyway" before approving, instead of after."""
+    from app.services import verification_service
+
+    exclude_ids = [challan_id] if challan_id is not None else []
+    if bulk_group_id:
+        from app.models.models import BulkChallanGroup
+
+        group = db.query(BulkChallanGroup).filter(BulkChallanGroup.bulk_group_id == bulk_group_id).first()
+        if group is not None and group.challan_ids_list:
+            import json as _json
+
+            exclude_ids += [int(i) for i in _json.loads(group.challan_ids_list)]
+    used = verification_service.reference_used_by(db, ref.strip(), exclude_ids=exclude_ids,
+                                                  exclude_group_id=bulk_group_id)
+    return {"duplicate_of": used}
 
 
 @router.get("/bulk/{bulk_group_id}/history", response_model=dict)
@@ -918,6 +1021,7 @@ def approve_challan(
             "received_on": str(challan.received_on) if challan.received_on else None,
             "transaction_ref": challan.transaction_ref, "received_amount": challan.received_amount,
             "payment_method": challan.payment_method, "verification_note": challan.verification_note,
+            **verification_service.approval_log(approve_data, [challan]),
         },
         auto_commit=True,
     )

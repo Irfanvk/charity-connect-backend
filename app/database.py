@@ -146,13 +146,13 @@ def _ensure_seasonal_columns(connection, inspector) -> None:
 
 def _ensure_challan_number_columns(connection, inspector) -> None:
     extra = {"challan_no": "VARCHAR(30)", "proof_sha256": "VARCHAR(64)", "proof_duplicate_of": "VARCHAR(255)",
-             "proof_utr": "VARCHAR(40)"}
+             "proof_utr": "VARCHAR(40)", "proof_paid_on": "DATE", "proof_amount": "FLOAT"}
     verify = {"received_amount": "FLOAT", "verification_note": "TEXT", "bank_record_path": "VARCHAR(500)"}
     _add_missing_columns(connection, inspector, "challans", {**extra, **verify})
     _add_missing_columns(connection, inspector, "challan_bulk_groups", {
         **extra, **verify, "received_on": "DATE", "transaction_ref": "VARCHAR(100)", "payment_method": "VARCHAR(50)",
     })
-    _add_missing_columns(connection, inspector, "proof_files", {"utr": "VARCHAR(40)"})
+    _add_missing_columns(connection, inspector, "proof_files", {"utr": "VARCHAR(40)", "paid_on": "DATE", "paid_amount": "FLOAT"})
     if inspector.has_table("proof_files"):
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_proof_files_utr ON proof_files (utr)"))
     for table in ("challans", "challan_bulk_groups"):

@@ -227,6 +227,8 @@ class ProofFile(Base):
     ref = Column(String(500), nullable=False, unique=True, index=True)  # stored URL / path
     sha256 = Column(String(64), nullable=False, index=True)
     utr = Column(String(40), nullable=True, index=True)  # UTR read from the screenshot (receipt_reader), if any
+    paid_on = Column(Date, nullable=True)  # date and amount read from the screenshot, if any
+    paid_amount = Column(Float, nullable=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
 
@@ -384,6 +386,8 @@ class Challan(Base):
     proof_sha256 = Column(String(64), nullable=True, index=True)
     proof_duplicate_of = Column(String(255), nullable=True)
     proof_utr = Column(String(40), nullable=True)  # UTR read from the proof screenshot (a hint for admins)
+    proof_paid_on = Column(Date, nullable=True)  # date and amount read from it (hints too)
+    proof_amount = Column(Float, nullable=True)
     # Checked against the bank when approved: amount actually received, note, bank record file
     received_amount = Column(Float, nullable=True)
     verification_note = Column(Text, nullable=True)
@@ -450,6 +454,8 @@ class BulkChallanGroup(Base):
     proof_sha256 = Column(String(64), nullable=True, index=True)
     proof_duplicate_of = Column(String(255), nullable=True)
     proof_utr = Column(String(40), nullable=True)  # UTR read from the proof screenshot (a hint for admins)
+    proof_paid_on = Column(Date, nullable=True)  # date and amount read from it (hints too)
+    proof_amount = Column(Float, nullable=True)
     # Checked against the bank when approved (also copied onto each month's challan)
     received_on = Column(Date, nullable=True)
     transaction_ref = Column(String(100), nullable=True)

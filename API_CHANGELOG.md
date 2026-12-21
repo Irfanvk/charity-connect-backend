@@ -1,5 +1,45 @@
 # API Changelog
 
+## 2026-12-19
+
+### Member says a UPI payment did not go through (or is pending)
+- New `POST /challans/pay-attempt` (members, own payments only), body
+  `{challan_ids: [..], outcome: "not_paid"|"pending", reason?, note?, app?}`.
+  - `reason` (needed for `not_paid`): `cancelled`, `failed`, `balance`, `declined`, `limit`, `no_app`, `other`
+    (`other` needs a `note`, max 200 characters).
+  - Only payments with nothing handed in (no proof, not checked) → else 409; someone else's → 404;
+    at most 20 a day per payment → 429.
+  - Writes one `challan_pay_attempt` audit row per month. **Nothing else changes**: the payment stays unpaid.
+    It is the member's word, not a bank result (UPI apps tell a web app nothing).
+- Payment history shows it to the member and admins: "Tried to pay: not paid" (reason) or
+  "Tried to pay: still pending in the UPI app", plus `app` (UPI / GPay / PhonePe / Paytm).
+
+## 2026-12-18
+
+### Date paid and amount are read from payment screenshots too
+- Besides the UTR, the date paid (`15 Nov 2026`, `15/11/2026`, `Nov 15, 2026`, `15 Nov` without a year) and the
+  amount (`Rs 500`, `INR 2,000.00`, the big amount line) are read and stored on `proof_files.paid_on` /
+  `proof_files.paid_amount`, and copied to the payment.
+- New fields on challan responses, bulk payment list/details and the review list items:
+  `proof_paid_on` (date `YYYY-MM-DD` or null) and `proof_amount` (number or null). Hints for the approve window;
+  nothing is checked or blocked with them.
+- Bank transfer references (NEFT/RTGS such as `HDFCH01422878140`, `FDRLM8328894467`) are now also read after
+  `Reference ID`, `Ref No` and `RRN`, not only after `UTR`.
+- **Proof warning must be shown to the approver.** `PATCH /challans/{id}/approve` and `PATCH /admin/bulk/{id}/approve`
+  take `seen_proof_warning` (bool). When the payment has a `proof_duplicate_of` warning and this is not true, the answer
+  is 409 with `detail = {"message": ..., "proof_warning": "<the warning>"}` and nothing is approved. The decision stays
+  with the approver: with `seen_proof_warning: true` it is approved as usual.
+- New `GET /challans/reference-check?ref=…&challan_id=…|bulk_group_id=…` (admins): `{"duplicate_of": "PG-2026-0003 (MEM-0001)" | null}`, so the approve screen can show "approve anyway" before approving (the approval runs after the Undo time, when the screen is closed).
+- `GET /files/proof-link` also returns `proof_warning` (string or null; staff only), so the approve screen can show the
+  warning whichever list it was opened from.
+- The approve audit entries (`challan_approve`, `bulk_approve`) also store `proof_warning`, `proof_warning_seen`,
+  `duplicate_ref_confirmed`, `read_from_screenshot` (`transaction_ref`, `received_on`, `received_amount` as read) and
+  `changed_from_screenshot` (the fields the approver entered differently). The payment history (staff only) shows them
+  on the approve step as `warning`, `warning_seen`, `duplicate_ref_confirmed` and `changed_from_screenshot`
+  (`[{field, from, to}]`).
+- New columns are added on start: `proof_files.paid_on`, `proof_files.paid_amount`, `challans.proof_paid_on`,
+  `challans.proof_amount`, `challan_bulk_groups.proof_paid_on`, `challan_bulk_groups.proof_amount`.
+
 ## 2026-12-17
 
 ### The UTR is read from payment screenshots

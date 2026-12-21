@@ -40,6 +40,11 @@ LABELS = {
     "bulk_revert": "Moved back for checking",
     "challan_unfinished_remind": "Reminder sent to the member",
     "challan_join": "Joined into one payment",
+    "challan_pay_attempt": "Tried to pay: not paid",
+}
+PAY_ATTEMPT_LABELS = {
+    "not_paid": "Tried to pay: not paid",
+    "pending": "Tried to pay: still pending in the UPI app",
 }
 FIELD_NAMES = {
     "amount": "Amount", "month": "Month", "campaign_id": "Campaign", "payment_method": "Paid by",
@@ -181,6 +186,8 @@ def history(db: Session, *, challan: Optional[Challan] = None, group: Optional[B
         if r.action == "challan_proof_upload":
             label = "New proof uploaded" if proof_seen else "Proof uploaded"
             proof_seen = True
+        if r.action == "challan_pay_attempt":
+            label = PAY_ATTEMPT_LABELS.get(new.get("outcome"), label)
         if r.action in APPROVE_ACTIONS and any(s["action"] in APPROVE_ACTIONS for s in steps):
             label = "Approved again"
         step = {
@@ -192,8 +199,24 @@ def history(db: Session, *, challan: Optional[Challan] = None, group: Optional[B
             "reason": new.get("reason") or new.get("rejection_reason"),
             "changes": _changes(old, new) if r.action == "challan_update" else [],
         }
+        if r.action == "challan_pay_attempt":
+            # what the member said happened in the UPI app (their word, not a bank result)
+            step["reason"] = ": ".join(x for x in (new.get("reason_text"), new.get("note")) if x) or None
+            if new.get("app"):
+                step["app"] = new.get("app")
         if r.action in APPROVE_ACTIONS and new.get("received_on"):
             step["received_on"] = new.get("received_on")
+        if r.action in APPROVE_ACTIONS and viewer_is_staff:
+            # what the approver was shown and decided (admins only)
+            if new.get("proof_warning"):
+                step["warning"] = new.get("proof_warning")
+                step["warning_seen"] = bool(new.get("proof_warning_seen"))
+            if new.get("duplicate_ref_confirmed"):
+                step["duplicate_ref_confirmed"] = True
+            read = new.get("read_from_screenshot") or {}
+            step["changed_from_screenshot"] = [
+                {"field": FIELD_NAMES.get(k, k), "from": read.get(k), "to": new.get(k)}
+                for k in new.get("changed_from_screenshot") or []]
         steps.append(step)
 
     first = challans[0] if challans else None
