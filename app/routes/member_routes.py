@@ -7,6 +7,7 @@ from app.services import MemberService
 from app.services.import_job_service import ImportJobService
 from app.utils import get_current_user, get_current_admin, get_current_staff, get_current_superadmin, log_audit
 from typing import List
+from pydantic import BaseModel
 
 router = APIRouter(prefix="/members", tags=["Members"])
 
@@ -263,15 +264,103 @@ def get_member_import_job_status(
 @router.get("/{member_id}/fees")
 def get_member_fee_history(
     member_id: int,
-    current_user: dict = Depends(get_current_staff),
+    current_user: dict = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Admins and executives: the member's monthly fee over time (each fee applies from its month on)."""
+    """The member's monthly fee over time (each fee applies from its month on): admins and
+    executives for any member, a member for their own (who changed it shows as "the committee")."""
     from app.services.fee_history import history, upcoming
+    from app.utils import is_staff
 
     member = MemberService.get_member(db, member_id)
+    staff = is_staff(current_user)
+    if not staff and member.user_id != current_user.get("user_id"):
+        raise HTTPException(status_code=403, detail="You are not allowed to see this member's fee.")
     return {"member_id": member.id, "current_fee": float(member.monthly_amount or 0),
-            "upcoming": upcoming(db, member), "history": history(db, member)}
+            "upcoming": upcoming(db, member), "history": history(db, member, for_member=not staff)}
+
+
+@router.get("/card-check/{token}")
+def check_member_card(token: str, db: Session = Depends(get_db)):
+    """Public (behind the card's QR code): is this member card genuine, and is the member
+    active today? Shows only what is printed on the card."""
+    from app.services import member_card
+
+    return member_card.public_view(db, token)
+
+
+@router.get("/{member_id}/card")
+def get_member_card(
+    member_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The member ID card details: a member for their own card, admins and executives for any
+    member (to make the card for someone who cannot)."""
+    from app.services import member_card
+    from app.utils import is_staff
+
+    member = MemberService.get_member(db, member_id)
+    if not is_staff(current_user) and member.user_id != current_user.get("user_id"):
+        raise HTTPException(status_code=403, detail="You can only see your own member card.")
+    return member_card.card_for(db, member)
+
+
+class FeeChangeFromMonth(BaseModel):
+    amount: float
+    effective_from: str
+    reason: str
+    dry_run: bool = False
+
+
+@router.post("/{member_id}/fee-change")
+def change_member_fee_from_month(
+    member_id: int,
+    payload: FeeChangeFromMonth,
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admins: set the member's monthly fee from a chosen month (dry_run = preview only).
+    Months not paid yet from that month on take the new fee; paid or sent months keep theirs.
+    Logged, kept in the fee history (members see it) and the member is notified."""
+    from app.services import fee_history
+    from app.services.notification_service import NotificationService
+    from app.utils.permissions import is_own_member_record
+    from app.models.models import User
+
+    member = MemberService.get_member(db, member_id)
+    if is_own_member_record(db, current_user, member.id):
+        raise HTTPException(status_code=403, detail="You cannot change your own fee. Another admin must do this.")
+    result = fee_history.change_from_month(db, member, payload.amount, payload.effective_from, payload.reason,
+                                           actor_id=current_user.get("user_id"), dry_run=payload.dry_run)
+    if payload.dry_run:
+        db.rollback()
+        return result
+    log_audit(db, user_id=current_user.get("user_id"), action="member_fee_change_from_month", entity_type="Member",
+              entity_id=member.id,
+              old_values={"fee_at_month": result["old_fee_at_month"], "fee_before": result["fee_before"]},
+              new_values={"amount": result["amount"], "effective_from": result["effective_from"],
+                          "reason": payload.reason.strip(), "replaced": result["replaced"],
+                          "unpaid_repriced": [{k: r[k] for k in ("number", "month", "from", "to")}
+                                              for r in result["unpaid_repriced"]],
+                          "paid_months_kept": result["paid_months_kept"]})
+    db.commit()
+    user = db.query(User).filter(User.id == member.user_id).first() if member.user_id else None
+    if user is not None:
+        y, m = result["effective_from"].split("-")
+        months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+        text = (f"The committee set your monthly fee to ₹{result['amount']:,.0f} from {months[int(m) - 1]} {y} "
+                f"(was ₹{result['old_fee_at_month']:,.0f}). Reason: {payload.reason.strip()}")
+        if result["unpaid_repriced"]:
+            text += f" {len(result['unpaid_repriced'])} month(s) not paid yet now show the new fee."
+        try:
+            NotificationService._send_status_notification(
+                db, user.id, "Monthly fee changed", text, "info",
+                category="requests", link_url="/Profile", entity_type="member", entity_id=member.id,
+            )
+        except Exception:  # the change is saved; a failed notification must not undo it
+            pass
+    return result
 
 
 @router.get("/{member_id}", response_model=MemberResponse)

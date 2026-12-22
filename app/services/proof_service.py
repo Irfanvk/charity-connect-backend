@@ -10,8 +10,8 @@
   that admins see before approving.
 - The UTR printed on a screenshot is read on upload (app.utils.receipt_reader; members type
   nothing). The same receipt sent again as a new file (screenshotted again, cropped, sent through
-  WhatsApp) keeps its UTR, so the note also says "Same UTR 8666... as PG-2026-0003 ...". The UTR
-  read is shown to admins as a hint for the reference field.
+  WhatsApp) keeps its UTR, so the note also says "Same UTR 8666... as PG-2026-0003 ...". The UTR,
+  date paid and amount read fill in the approve window for admins (hints they check and can change).
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from app.models.models import BulkChallanGroup, Challan, ChallanStatus, Member, ProofFile
 from app.utils import storage_paths
 from app.utils.file_handler import file_sha256, rename_file, save_file
-from app.utils.receipt_reader import read_utr
+from app.utils.receipt_reader import Receipt, read_receipt
 
 logger = logging.getLogger(__name__)
 
@@ -42,9 +42,10 @@ def store_proof(db: Session, content: bytes, filename: str, *, user_id: int | No
                 name_hint: str | None) -> tuple[str, str]:
     """Save privately and remember the fingerprint. Returns (stored URL, sha256). Caller commits."""
     sha = file_sha256(content)
-    utr = read_utr(content)
+    read = read_receipt(content)
     ref = save_file(content, storage_paths.payment_folder(name_hint), filename, name_hint=name_hint, private=True)
-    db.add(ProofFile(ref=ref, sha256=sha, utr=utr, user_id=user_id))
+    db.add(ProofFile(ref=ref, sha256=sha, utr=read.utr, paid_on=read.paid_on, paid_amount=read.amount,
+                     user_id=user_id))
     db.flush()
     return ref, sha
 
@@ -59,6 +60,19 @@ def utr_for_ref(db: Session, ref: str | None) -> str | None:
     if not ref:
         return None
     return db.query(ProofFile.utr).filter(ProofFile.ref == ref).scalar()
+
+
+def receipt_for_ref(db: Session, ref: str | None) -> Receipt:
+    """What was read from a stored proof (all None when nothing was read)."""
+    row = db.query(ProofFile.utr, ProofFile.paid_on, ProofFile.paid_amount).filter(ProofFile.ref == ref).first() \
+        if ref else None
+    return Receipt(*row) if row else Receipt()
+
+
+def _copy_read(target, read: Receipt) -> None:
+    target.proof_utr = read.utr
+    target.proof_paid_on = read.paid_on
+    target.proof_amount = read.amount
 
 
 def _describe(c: Challan) -> str:
@@ -123,7 +137,7 @@ def duplicate_note(db: Session, sha: str | None, *, exclude_challan_ids=(), excl
 
 def mark_challan(db: Session, challan: Challan, sha: str | None, ref: str | None = None) -> None:
     challan.proof_sha256 = sha
-    challan.proof_utr = utr_for_ref(db, ref)
+    _copy_read(challan, receipt_for_ref(db, ref))
     challan.proof_duplicate_of = duplicate_note(db, sha, exclude_challan_ids=[challan.id],
                                                 exclude_group_id=challan.bulk_group_id, ref=ref)
 
@@ -133,14 +147,14 @@ def mark_group(db: Session, group: BulkChallanGroup, challans, ref: str | None) 
     sha = sha_for_ref(db, ref)
     note = duplicate_note(db, sha, exclude_challan_ids=[c.id for c in challans],
                           exclude_group_id=group.bulk_group_id, ref=ref)
-    utr = utr_for_ref(db, ref)
+    read = receipt_for_ref(db, ref)
     group.proof_sha256 = sha
     group.proof_duplicate_of = note
-    group.proof_utr = utr
+    _copy_read(group, read)
     for c in challans:
         c.proof_sha256 = sha
         c.proof_duplicate_of = note
-        c.proof_utr = utr
+        _copy_read(c, read)
     if ref and group.challan_no:
         new_ref = name_after(db, ref, group.challan_no)
         if new_ref != ref:

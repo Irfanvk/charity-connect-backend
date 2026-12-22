@@ -1,5 +1,76 @@
 # API Changelog
 
+## 2026-12-22
+
+### Member ID card
+- New `GET /members/{id}/card` (a member for their own card, admins and executives for any member; else 403):
+  `{organisation, logo_url, member_id, member_code, full_name, avatar_url, member_since: "YYYY-MM" (real join month),
+  city, country, country_name, active, valid_on, token, check_url}`. The picture is made in the app; nothing is stored.
+- New public `GET /members/card-check/{token}` (behind the card's QR code, `/c/<token>` in the app):
+  `{organisation, logo_url, member_code, full_name, avatar_url, member_since, active}`; made-up or changed tokens → 404.
+  The token is signed with the server's secret (like receipt links), so it cannot be guessed. `active` is checked
+  today, so an old shared card of a member who left shows as no longer valid.
+- Never on the card or the check page: phone, email, address, fee, payments.
+
+## 2026-12-21
+
+### Admins set a member's fee from a chosen month
+- New `POST /members/{id}/fee-change` (admins and superadmins; not for your own fee → 403), body
+  `{amount, effective_from: "YYYY-MM", reason, dry_run?}`.
+  - `effective_from`: the member's first month up to 12 months ahead (past months allowed).
+  - `reason` needed (min 3 characters); the member sees it.
+  - **Floor:** if the fee just before that month was ₹500 or more, `amount` may not be below ₹500 (400).
+  - Months not paid yet from that month on take the new fee; paid or sent months keep what was paid.
+    Later fee entries are overridden: kept, marked `replaced_at` / `replaced_by_fee_id` (never deleted).
+  - `dry_run: true` returns the same answer without saving: `old_fee_at_month`, `fee_before`, `current_fee`,
+    `unpaid_repriced` [{number, month, from, to}], `paid_months_kept`, `replaced` [{effective_from, amount}].
+  - Saved: audit `member_fee_change_from_month`; the member gets a "Monthly fee changed" notification.
+- The existing fee change (member form, member's request) is unchanged: still from next month.
+- `GET /members/{id}/fees`: **members can now read their own** (others → 403); for them `changed_by` is
+  "the committee". Each entry also has `old_amount`, `replaced`, `replaced_at`; replaced entries are
+  listed but not used for any fee.
+- New columns `member_fees.old_amount`, `replaced_at`, `replaced_by_fee_id` (added on startup).
+
+## 2026-12-19
+
+### Member says a UPI payment did not go through (or is pending)
+- New `POST /challans/pay-attempt` (members, own payments only), body
+  `{challan_ids: [..], outcome: "not_paid"|"pending", reason?, note?, app?}`.
+  - `reason` (needed for `not_paid`): `cancelled`, `failed`, `balance`, `declined`, `limit`, `no_app`, `other`
+    (`other` needs a `note`, max 200 characters).
+  - Only payments with nothing handed in (no proof, not checked) → else 409; someone else's → 404;
+    at most 20 a day per payment → 429.
+  - Writes one `challan_pay_attempt` audit row per month. **Nothing else changes**: the payment stays unpaid.
+    It is the member's word, not a bank result (UPI apps tell a web app nothing).
+- Payment history shows it to the member and admins: "Tried to pay: not paid" (reason) or
+  "Tried to pay: still pending in the UPI app", plus `app` (UPI / GPay / PhonePe / Paytm).
+
+## 2026-12-18
+
+### Date paid and amount are read from payment screenshots too
+- Besides the UTR, the date paid (`15 Nov 2026`, `15/11/2026`, `Nov 15, 2026`, `15 Nov` without a year) and the
+  amount (`Rs 500`, `INR 2,000.00`, the big amount line) are read and stored on `proof_files.paid_on` /
+  `proof_files.paid_amount`, and copied to the payment.
+- New fields on challan responses, bulk payment list/details and the review list items:
+  `proof_paid_on` (date `YYYY-MM-DD` or null) and `proof_amount` (number or null). Hints for the approve window;
+  nothing is checked or blocked with them.
+- Bank transfer references (NEFT/RTGS such as `HDFCH01422878140`, `FDRLM8328894467`) are now also read after
+  `Reference ID`, `Ref No` and `RRN`, not only after `UTR`.
+- **Proof warning must be shown to the approver.** `PATCH /challans/{id}/approve` and `PATCH /admin/bulk/{id}/approve`
+  take `seen_proof_warning` (bool). When the payment has a `proof_duplicate_of` warning and this is not true, the answer
+  is 409 with `detail = {"message": ..., "proof_warning": "<the warning>"}` and nothing is approved. The decision stays
+  with the approver: with `seen_proof_warning: true` it is approved as usual.
+- New `GET /challans/reference-check?ref=…&challan_id=…|bulk_group_id=…` (admins): `{"duplicate_of": "PG-2026-0003 (MEM-0001)" | null}`, so the approve screen can show "approve anyway" before approving (the approval runs after the Undo time, when the screen is closed).
+- `GET /files/proof-link` also returns `proof_warning` (string or null; staff only), so the approve screen can show the
+  warning whichever list it was opened from.
+- The approve audit entries (`challan_approve`, `bulk_approve`) also store `proof_warning`, `proof_warning_seen`,
+  `duplicate_ref_confirmed`, `read_from_screenshot` (`transaction_ref`, `received_on`, `received_amount` as read) and
+  `changed_from_screenshot` (the fields the approver entered differently). The payment history (staff only) shows them
+  on the approve step as `warning`, `warning_seen`, `duplicate_ref_confirmed` and `changed_from_screenshot`
+  (`[{field, from, to}]`).
+- New columns are added on start: `proof_files.paid_on`, `proof_files.paid_amount`, `challans.proof_paid_on`,
+  `challans.proof_amount`, `challan_bulk_groups.proof_paid_on`, `challan_bulk_groups.proof_amount`.
+
 ## 2026-12-17
 
 ### The UTR is read from payment screenshots

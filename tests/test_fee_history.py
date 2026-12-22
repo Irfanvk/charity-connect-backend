@@ -43,7 +43,8 @@ def test_no_history_means_todays_fee_for_every_month(db):
     m = db.get(Member, 10)
     assert fh.fee_for(db, m, "2024-09") == 300 and fh.fee_for(db, m, "2027-01") == 300
     assert fh.history(db, m) == [{"amount": 300.0, "effective_from": "2025-03", "source": "start",
-                                  "changed_by": None, "note": None, "created_at": None}]
+                                  "changed_by": None, "note": None, "created_at": None,
+                                  "old_amount": None, "replaced": False, "replaced_at": None}]
 
 
 def test_change_starts_next_month(db, staff_viewer):
