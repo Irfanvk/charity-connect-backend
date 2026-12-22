@@ -1,5 +1,24 @@
 # API Changelog
 
+## 2026-12-21
+
+### Admins set a member's fee from a chosen month
+- New `POST /members/{id}/fee-change` (admins and superadmins; not for your own fee → 403), body
+  `{amount, effective_from: "YYYY-MM", reason, dry_run?}`.
+  - `effective_from`: the member's first month up to 12 months ahead (past months allowed).
+  - `reason` needed (min 3 characters); the member sees it.
+  - **Floor:** if the fee just before that month was ₹500 or more, `amount` may not be below ₹500 (400).
+  - Months not paid yet from that month on take the new fee; paid or sent months keep what was paid.
+    Later fee entries are overridden: kept, marked `replaced_at` / `replaced_by_fee_id` (never deleted).
+  - `dry_run: true` returns the same answer without saving: `old_fee_at_month`, `fee_before`, `current_fee`,
+    `unpaid_repriced` [{number, month, from, to}], `paid_months_kept`, `replaced` [{effective_from, amount}].
+  - Saved: audit `member_fee_change_from_month`; the member gets a "Monthly fee changed" notification.
+- The existing fee change (member form, member's request) is unchanged: still from next month.
+- `GET /members/{id}/fees`: **members can now read their own** (others → 403); for them `changed_by` is
+  "the committee". Each entry also has `old_amount`, `replaced`, `replaced_at`; replaced entries are
+  listed but not used for any fee.
+- New columns `member_fees.old_amount`, `replaced_at`, `replaced_by_fee_id` (added on startup).
+
 ## 2026-12-19
 
 ### Member says a UPI payment did not go through (or is pending)

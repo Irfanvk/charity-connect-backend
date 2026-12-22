@@ -181,6 +181,11 @@ class MemberFee(Base):
     changed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     note = Column(Text, nullable=True)
     created_at = Column(DateTime, server_default=func.now(), nullable=False)
+    # Admin change "from a chosen month": the fee before it (for the history), and later entries
+    # it overrode are kept but marked replaced (never deleted; ignored when working out a fee).
+    old_amount = Column(Float, nullable=True)
+    replaced_at = Column(DateTime, nullable=True)
+    replaced_by_fee_id = Column(Integer, nullable=True)
 
 
 class ExcusedMonth(Base):

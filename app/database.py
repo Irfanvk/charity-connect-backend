@@ -153,6 +153,8 @@ def _ensure_challan_number_columns(connection, inspector) -> None:
         **extra, **verify, "received_on": "DATE", "transaction_ref": "VARCHAR(100)", "payment_method": "VARCHAR(50)",
     })
     _add_missing_columns(connection, inspector, "proof_files", {"utr": "VARCHAR(40)", "paid_on": "DATE", "paid_amount": "FLOAT"})
+    _add_missing_columns(connection, inspector, "member_fees",
+                         {"old_amount": "FLOAT", "replaced_at": "TIMESTAMP", "replaced_by_fee_id": "INTEGER"})
     if inspector.has_table("proof_files"):
         connection.execute(text("CREATE INDEX IF NOT EXISTS ix_proof_files_utr ON proof_files (utr)"))
     for table in ("challans", "challan_bulk_groups"):
