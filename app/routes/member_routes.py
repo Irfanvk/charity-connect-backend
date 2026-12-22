@@ -280,6 +280,32 @@ def get_member_fee_history(
             "upcoming": upcoming(db, member), "history": history(db, member, for_member=not staff)}
 
 
+@router.get("/card-check/{token}")
+def check_member_card(token: str, db: Session = Depends(get_db)):
+    """Public (behind the card's QR code): is this member card genuine, and is the member
+    active today? Shows only what is printed on the card."""
+    from app.services import member_card
+
+    return member_card.public_view(db, token)
+
+
+@router.get("/{member_id}/card")
+def get_member_card(
+    member_id: int,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The member ID card details: a member for their own card, admins and executives for any
+    member (to make the card for someone who cannot)."""
+    from app.services import member_card
+    from app.utils import is_staff
+
+    member = MemberService.get_member(db, member_id)
+    if not is_staff(current_user) and member.user_id != current_user.get("user_id"):
+        raise HTTPException(status_code=403, detail="You can only see your own member card.")
+    return member_card.card_for(db, member)
+
+
 class FeeChangeFromMonth(BaseModel):
     amount: float
     effective_from: str

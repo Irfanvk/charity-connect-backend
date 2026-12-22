@@ -1,5 +1,17 @@
 # API Changelog
 
+## 2026-12-22
+
+### Member ID card
+- New `GET /members/{id}/card` (a member for their own card, admins and executives for any member; else 403):
+  `{organisation, logo_url, member_id, member_code, full_name, avatar_url, member_since: "YYYY-MM" (real join month),
+  city, country, country_name, active, valid_on, token, check_url}`. The picture is made in the app; nothing is stored.
+- New public `GET /members/card-check/{token}` (behind the card's QR code, `/c/<token>` in the app):
+  `{organisation, logo_url, member_code, full_name, avatar_url, member_since, active}`; made-up or changed tokens → 404.
+  The token is signed with the server's secret (like receipt links), so it cannot be guessed. `active` is checked
+  today, so an old shared card of a member who left shows as no longer valid.
+- Never on the card or the check page: phone, email, address, fee, payments.
+
 ## 2026-12-21
 
 ### Admins set a member's fee from a chosen month
