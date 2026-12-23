@@ -117,6 +117,7 @@ class Member(Base):
     address = Column(Text, nullable=True)
     country = Column(String(2), nullable=True, index=True)  # ISO code, see app/utils/countries.py
     city = Column(String(100), nullable=True)
+    date_of_birth = Column(Date, nullable=True)  # only the year is shown, on the member ID card
     join_date = Column(DateTime, server_default=func.now())
     status = Column(String(50), default="active")  # active, inactive, suspended
     notes = Column(Text, nullable=True)
@@ -186,6 +187,23 @@ class MemberFee(Base):
     old_amount = Column(Float, nullable=True)
     replaced_at = Column(DateTime, nullable=True)
     replaced_by_fee_id = Column(Integer, nullable=True)
+
+
+class SignInPlace(Base):
+    """Where a login signed in from (approximate, from the connection's internet address): one row
+    per place, with when it was first and last seen and how often. The address itself is not
+    kept. Admins and superadmins see these ("Sign-in locations")."""
+    __tablename__ = "sign_in_places"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    city = Column(String(120), nullable=True)
+    region = Column(String(120), nullable=True)
+    country_code = Column(String(2), nullable=False)
+    first_seen = Column(DateTime, nullable=False, default=datetime.utcnow)
+    last_seen = Column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    times = Column(Integer, nullable=False, default=1)
+    last_source = Column(String(20), nullable=True)  # sign_in | app_open
 
 
 class ExcusedMonth(Base):
@@ -277,6 +295,7 @@ class MemberActivation(Base):
     country = Column(String(2), nullable=True)
     city = Column(String(100), nullable=True)
     last_paid_month = Column(String(7), nullable=True)  # YYYY-MM, optional proof
+    date_of_birth = Column(Date, nullable=True)
     status = Column(String(20), nullable=False, default="pending", index=True)  # pending | approved | rejected
     rejection_reason = Column(Text, nullable=True)
     admin_notes = Column(Text, nullable=True)

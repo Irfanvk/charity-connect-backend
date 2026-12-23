@@ -33,6 +33,10 @@ def report_device_status(
         user.app_version_seen_at = datetime.utcnow()
     db.add(user)
     db.commit()
+    # Sent each time the app opens: note the approximate place (Sign-in locations, admins only).
+    from app.services import sign_in_places
+
+    sign_in_places.record(db, user.id, request, "app_open")
 
 
 @router.get("/", response_model=List[UserResponse])

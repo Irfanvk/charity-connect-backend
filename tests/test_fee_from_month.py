@@ -146,3 +146,47 @@ def test_input_rules(env):
     assert _change(env, effective_from="2028-06").status_code == 400  # more than 12 months ahead
     assert _change(env, effective_from="2026-13").status_code == 400
     assert _change(env, amount=500).status_code == 400  # already ₹500 then
+
+
+def test_member_and_all_admins_are_told(env):
+    db = env["db"]
+    sup = User(username="sup", password_hash="x", role=UserRole.SUPERADMIN, full_name="Sup Er", is_active=True)
+    exe = User(username="exe", password_hash="x", role=UserRole.EXECUTIVE, full_name="Exe Cutive", is_active=True)
+    off = User(username="off", password_hash="x", role=UserRole.ADMIN, full_name="Old Admin", is_active=False)
+    db.add_all([sup, exe, off])
+    db.commit()
+    assert _change(env, amount=700, effective_from="2026-01").status_code == 200
+    db.expire_all()
+    member_note = db.query(Notification).filter(Notification.title == "Monthly fee changed").all()
+    admin_notes = db.query(Notification).filter(Notification.title == "Member fee changed").all()
+    assert [n.user_id for n in member_note] == [env["member"].user_id]
+    told = {n.user_id for n in admin_notes}
+    adm_id = db.query(User).filter(User.username == "adm").one().id
+    assert told == {adm_id, sup.id}  # active admins and superadmins; not executives, not switched-off admins
+    text = admin_notes[0].message
+    assert "MEM-0050" in text and "₹700 from Jan 2026" in text and "was ₹500" in text
+    assert "Asked to pay more" in text and "admin (" in text
+
+
+def test_preview_tells_nobody(env):
+    assert _change(env, dry_run=True).status_code == 200
+    assert env["db"].query(Notification).filter(Notification.title == "Member fee changed").count() == 0
+
+
+def test_approved_fee_request_tells_admins(env):
+    from app.models.models import MemberRequest, RequestStatus, RequestType
+    from app.services.request_service import RequestService
+
+    db = env["db"]
+    sup = User(username="sup2", password_hash="x", role=UserRole.SUPERADMIN, full_name="Sup Er", is_active=True)
+    db.add(sup)
+    db.flush()
+    req = MemberRequest(member_id=env["member"].id, user_id=env["member"].user_id,
+                        request_type=RequestType.MONTHLY_AMOUNT_CHANGE, status=RequestStatus.PENDING,
+                        message="Please make it 800", requested_amount=800, current_amount=500)
+    db.add(req)
+    db.commit()
+    RequestService.approve_request(db, {"user_id": sup.id, "role": "superadmin"}, req.id)
+    notes = db.query(Notification).filter(Notification.title == "Member fee changed").all()
+    assert {n.user_id for n in notes} == {sup.id, db.query(User).filter(User.username == "adm").one().id}
+    assert "₹800 from Jan 2027" in notes[0].message and f"request #{req.id}" in notes[0].message

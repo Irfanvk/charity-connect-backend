@@ -1,5 +1,47 @@
 # API Changelog
 
+## 2026-12-24
+
+### Sign-in locations (admins and superadmins)
+- The approximate place (city, region, country) each login connects from is noted at sign-in (password and
+  fingerprint) and when the app opens (`POST /users/me/device-status`): table `sign_in_places`, one row per place
+  with first/last seen and a count. The internet address itself is not stored; places not seen for a year are removed.
+- Looked up on our own server in the free DB-IP City Lite file (`GEOIP_DB_PATH`, default
+  `/root/geoip/dbip-city-lite.mmdb`, installed and refreshed monthly by `vps-tools/Setup-Sign-In-Locations.cmd`).
+  No file: nothing is recorded. Behind the proxy the address comes from X-Real-IP / the last public X-Forwarded-For.
+- New `GET /admin/sign-in-locations?search=&country=&only_different=&skip=&limit=`: every member, lives in vs last
+  place, `different_country`, counts, countries, `database: {ready, updated}`. Another country first.
+- New `GET /members/{id}/sign-in-locations`: the member's last 10 places. Each look is logged
+  (`sign_in_locations_viewed`). Both admins and superadmins only (executives 403).
+- New requirement: `maxminddb`.
+
+### Fee changes are also told to all admins
+- When a member's monthly fee changes, every active admin and superadmin gets a "Member fee changed" notification
+  (category `admin_requests`, link `/Members`): member code and name, new fee and the month it starts, the old fee,
+  who changed it and why. Covers `POST /members/{id}/fee-change` (not previews), approving a monthly amount change
+  request, and changing the fee in Edit member. The member still gets their own "Monthly fee changed" /
+  request notification; an admin whose own fee changed is not told twice.
+
+## 2026-12-23
+
+### Date of birth, and the card number (country code - birth year - member number)
+- Members have `date_of_birth` (DATE, added on startup); also on `member_activations`. `MemberResponse` includes it.
+  Checked everywhere: a real date, year 1920 or later, at least 10 years ago (400 otherwise).
+- Sign-up: `POST /auth/register` and `POST /member-activations` accept `date_of_birth` ("YYYY-MM-DD"). The app
+  requires it; the server still accepts it missing so an older cached app can sign up (asked after sign-in).
+  Existing members joining keep a date already on record; activation copies it to the member on approval.
+- New `PUT /members/me/date-of-birth` `{date_of_birth}`: the member's own, once (409 when already saved). Logged
+  `member_dob_set`.
+- New `PUT /members/{id}/date-of-birth` `{date_of_birth, reason}` (admins): enter, or correct one already saved
+  (reason needed; not your own once saved → 403). Old and new logged (`member_dob_set` / `member_dob_change`).
+- Card: `GET /members/{id}/card` and the public check add `card_id`, e.g. `974-1987-0010` (calling code of the
+  country the member lives in - birth year - member number), `null` until both are known; the card also returns
+  `missing: ["date_of_birth", "country"]`. Only the year ever leaves the member's profile and staff screens.
+- Members change a saved date through a request: `POST /requests/` with `request_type: "profile_update"` and
+  `requested_changes: {"date_of_birth": "YYYY-MM-DD"}` (on its own). One waiting at a time (409); after a rejection
+  the member gets 403 "Need to update this? Please contact the committee." (admins still correct it in Edit member).
+  Approval saves it and logs `member_dob_change` with the old and new date, the reason and the request number.
+
 ## 2026-12-22
 
 ### Member ID card

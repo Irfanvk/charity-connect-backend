@@ -24,6 +24,7 @@ class MemberActivationCreate(BaseModel):
     # Optional so older app versions still work; the app asks for them again after sign-in.
     country: Optional[str] = Field(default=None, max_length=2)
     city: Optional[str] = Field(default=None, max_length=100)
+    date_of_birth: Optional[str] = Field(default=None, max_length=10)  # YYYY-MM-DD
 
 
 class MemberActivationApprove(BaseModel):

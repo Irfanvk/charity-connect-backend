@@ -101,6 +101,47 @@ class RequestService:
         return str(raw).lower()
 
     @staticmethod
+    def _dob_requests(db: Session, member_id: int) -> list[MemberRequest]:
+        """This member's profile-update requests that change the date of birth, newest first."""
+        rows = (
+            db.query(MemberRequest)
+            .filter(
+                MemberRequest.member_id == member_id,
+                MemberRequest.request_type == RequestType.PROFILE_UPDATE,
+            )
+            .order_by(MemberRequest.created_at.desc(), MemberRequest.id.desc())
+            .all()
+        )
+        out = []
+        for row in rows:
+            try:
+                changes = json.loads(row.requested_changes or "{}")
+            except (TypeError, ValueError):
+                continue
+            if isinstance(changes, dict) and "date_of_birth" in changes:
+                out.append(row)
+        return out
+
+    @staticmethod
+    def _check_dob_request(db: Session, member: Member, changes: dict) -> None:
+        """A date-of-birth change goes to the admins: one at a time, and not again after a rejection."""
+        from app.utils.birth import check_dob
+
+        if len(changes) != 1:
+            raise HTTPException(status_code=400, detail="Please send the date of birth change on its own.")
+        new_dob = check_dob(changes.get("date_of_birth"))
+        if new_dob is None:
+            raise HTTPException(status_code=400, detail="Please enter your date of birth as day, month and year.")
+        if member.date_of_birth == new_dob:
+            raise HTTPException(status_code=400, detail="This is already your saved date of birth.")
+        earlier = RequestService._dob_requests(db, member.id)
+        if earlier and RequestService._status_value(earlier[0]) == "pending":
+            raise HTTPException(status_code=409, detail="Your date of birth change is already waiting for approval.")
+        if earlier and RequestService._status_value(earlier[0]) == "rejected":
+            raise HTTPException(status_code=403, detail="Need to update this? Please contact the committee.")
+        changes["date_of_birth"] = new_dob.isoformat()
+
+    @staticmethod
     def _avatar_url_in(item: MemberRequest):
         """Return (has_avatar_key, avatar_url) for a profile-update request."""
         try:
@@ -273,6 +314,8 @@ class RequestService:
         req_changes = None
         if request_type == RequestType.PROFILE_UPDATE:
             changes = dict(requested_changes or {})
+            if "date_of_birth" in changes:
+                RequestService._check_dob_request(db, member, changes)
             if "avatar_url" in changes:
                 existing = RequestService._upsert_pending_avatar_request(
                     db, user_id=user_id, member=member, changes=changes,
@@ -441,8 +484,9 @@ class RequestService:
             from app.services.challan_state import sync_unpaid_monthly_amounts
             from app.services.fee_history import record_change
 
-            record_change(db, member, old_fee, member.monthly_amount, actor_id=actor_id,
-                          source="request", note=f"Request #{item.id}")
+            if record_change(db, member, old_fee, member.monthly_amount, actor_id=actor_id,
+                             source="request", note=f"Request #{item.id}"):
+                item._fee_change = (old_fee, float(item.requested_amount))
             sync_unpaid_monthly_amounts(db, member)
             return cleanup_urls
 
@@ -452,6 +496,23 @@ class RequestService:
                 raise HTTPException(status_code=400, detail="Invalid requested_changes payload")
 
             user = db.query(User).filter(User.id == member.user_id).first()
+            if "date_of_birth" in changes:
+                from app.utils.birth import check_dob
+
+                old_dob = member.date_of_birth
+                member.date_of_birth = check_dob(changes.get("date_of_birth"))
+                db.add(AuditLog(
+                    user_id=actor_id,
+                    action="member_dob_change",
+                    entity_type="Member",
+                    entity_id=member.id,
+                    old_values=json.dumps({"date_of_birth": old_dob.isoformat() if old_dob else None}),
+                    new_values=json.dumps({
+                        "date_of_birth": member.date_of_birth.isoformat() if member.date_of_birth else None,
+                        "reason": item.message,
+                        "request_id": item.id,
+                    }),
+                ))
             if "address" in changes:
                 member.address = changes.get("address")
             if "notes" in changes:
@@ -547,12 +608,20 @@ class RequestService:
             )
         )
 
+        fee_change = getattr(item, "_fee_change", None)
         db.commit()
         for url in cleanup_urls:
             delete_file(url)  # best effort
         db.refresh(item)
         db.refresh(created_notification)
         NotificationService.dispatch_notification(db, created_notification)
+        if fee_change:
+            from app.services.fee_history import change_start_month, tell_admins
+
+            member = db.query(Member).filter(Member.id == item.member_id).first()
+            if member is not None:
+                tell_admins(db, member, fee_change[0], fee_change[1], change_start_month(),
+                            actor_id=item.admin_id, reason=f"Member's request #{item.id} approved")
         return RequestService._serialize(db, item)
 
     @staticmethod

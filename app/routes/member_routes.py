@@ -123,6 +123,69 @@ def update_my_location(
     return member
 
 
+class DateOfBirthIn(BaseModel):
+    date_of_birth: str
+    reason: str = ""
+
+
+@router.put("/me/date-of-birth", response_model=MemberResponse)
+def set_my_date_of_birth(
+    payload: DateOfBirthIn,
+    current_user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """The signed-in member's date of birth, once. After that only an admin can change it
+    (with a reason, logged)."""
+    from app.utils.birth import check_dob
+
+    member = MemberService.get_member_for_user(db, current_user["user_id"])
+    if member.date_of_birth is not None:
+        raise HTTPException(status_code=409, detail="Your date of birth is already saved. Ask an admin if it is wrong.")
+    member.date_of_birth = check_dob(payload.date_of_birth)
+    if member.date_of_birth is None:
+        raise HTTPException(status_code=400, detail="Please enter your date of birth.")
+    log_audit(db, user_id=current_user.get("user_id"), action="member_dob_set", entity_type="Member",
+              entity_id=member.id, new_values={"date_of_birth": member.date_of_birth.isoformat()}, auto_commit=False)
+    db.commit()
+    db.refresh(member)
+    return member
+
+
+@router.put("/{member_id}/date-of-birth", response_model=MemberResponse)
+def set_member_date_of_birth(
+    member_id: int,
+    payload: DateOfBirthIn,
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admins: enter or correct a member's date of birth. Correcting one already saved needs a
+    reason; not for your own record once saved (another admin does it). Old and new are logged."""
+    from app.utils.birth import check_dob
+    from app.utils.permissions import is_own_member_record
+
+    member = MemberService.get_member(db, member_id)
+    new = check_dob(payload.date_of_birth)
+    if new is None:
+        raise HTTPException(status_code=400, detail="Please enter the date of birth.")
+    old = member.date_of_birth
+    reason = (payload.reason or "").strip()
+    if old is not None:
+        if is_own_member_record(db, current_user, member_id):
+            raise HTTPException(status_code=403, detail="You cannot change your own date of birth. Another admin must do this.")
+        if len(reason) < 3:
+            raise HTTPException(status_code=400, detail="Please give a reason for changing the date of birth.")
+        if old == new:
+            return member
+    member.date_of_birth = new
+    log_audit(db, user_id=current_user.get("user_id"), action="member_dob_change" if old else "member_dob_set",
+              entity_type="Member", entity_id=member.id,
+              old_values={"date_of_birth": old.isoformat() if old else None},
+              new_values={"date_of_birth": new.isoformat(), "reason": reason or None}, auto_commit=False)
+    db.commit()
+    db.refresh(member)
+    return member
+
+
 @router.get("/stats/countries")
 def get_country_breakdown(
     _current_user: dict = Depends(get_current_staff),
@@ -261,6 +324,23 @@ def get_member_import_job_status(
     return ImportJobStatusResponse(**job)
 
 
+@router.get("/{member_id}/sign-in-locations")
+def get_member_sign_in_locations(
+    member_id: int,
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admins and superadmins: the member's last places they signed in from (approximate),
+    next to where they say they live. Each look is logged."""
+    from app.services import sign_in_places
+
+    member = MemberService.get_member(db, member_id)
+    log_audit(db, user_id=current_user.get("user_id"), action="sign_in_locations_viewed", entity_type="Member",
+              entity_id=member.id, old_values=None, new_values=None)
+    db.commit()
+    return sign_in_places.member_places(db, member)
+
+
 @router.get("/{member_id}/fees")
 def get_member_fee_history(
     member_id: int,
@@ -360,6 +440,8 @@ def change_member_fee_from_month(
             )
         except Exception:  # the change is saved; a failed notification must not undo it
             pass
+    fee_history.tell_admins(db, member, result["old_fee_at_month"], result["amount"], result["effective_from"],
+                            actor_id=current_user.get("user_id"), reason=payload.reason)
     return result
 
 

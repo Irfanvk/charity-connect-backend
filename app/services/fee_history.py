@@ -148,6 +148,11 @@ def next_month(month: str) -> str:
     return f"{year + 1}-01" if mon == 12 else f"{year}-{mon + 1:02d}"
 
 
+def change_start_month() -> str:
+    """The month a normal fee change (request, Edit member) starts: next month."""
+    return next_month(current_month_business())
+
+
 def record_change(db: Session, member: Member, old_amount, new_amount, *, actor_id: Optional[int] = None,
                   source: str = "admin", note: Optional[str] = None) -> bool:
     """Save a fee change that starts NEXT month. Call after the new amount was put on the
@@ -155,7 +160,7 @@ def record_change(db: Session, member: Member, old_amount, new_amount, *, actor_
     old = float(old_amount or 0)
     new = float(new_amount or 0)
     member.monthly_amount = old  # this month keeps its fee; apply_due_changes switches it next month
-    starts = next_month(current_month_business())
+    starts = change_start_month()
     if abs(fee_for(db, member, starts) - new) < 0.005:
         return False  # already the fee from next month
     if not db.query(MemberFee.id).filter(MemberFee.member_id == member.id).first():
@@ -296,3 +301,53 @@ def change_from_month(db: Session, member: Member, amount, effective_from: str, 
         "replaced": [{"effective_from": r.effective_from, "amount": float(r.amount)} for r in later],
         "unpaid_repriced": repriced, "paid_months_kept": kept, "fee_id": entry.id, "dry_run": dry_run,
     }
+
+
+_MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def month_label(month: str) -> str:
+    """"2026-01" -> "Jan 2026"."""
+    try:
+        y, m = month.split("-")
+        return f"{_MONTH_NAMES[int(m) - 1]} {y}"
+    except (ValueError, IndexError, AttributeError):
+        return str(month)
+
+
+def tell_admins(db: Session, member: Member, old_amount, new_amount, effective_from: str, *,
+                actor_id: Optional[int], reason: Optional[str] = None) -> int:
+    """Tell every active admin and superadmin that a member's monthly fee changed (who, from when,
+    old and new fee, by whom, why). Call after the change is committed; never raises.
+    The member themself is told separately. Returns how many admins were told."""
+    from app.models.models import User
+    from app.services.notification_service import NotificationService
+    from app.utils.admin_codes import actor_label_for
+
+    try:
+        name = member.full_name
+        user = db.query(User).filter(User.id == member.user_id).first() if member.user_id else None
+        if user is not None:
+            name = user.full_name or user.username or name
+        who = " ".join(x for x in (member.member_code, name) if x) or f"Member #{member.id}"
+        by = actor_label_for(db, actor_id, staff=True)
+        text = (f"{who}: monthly fee set to ₹{float(new_amount or 0):,.0f} from {month_label(effective_from)} "
+                f"(was ₹{float(old_amount or 0):,.0f})")
+        text += f", by {by}." if by else "."
+        if (reason or "").strip():
+            text += f" Reason: {reason.strip()}"
+        admins = (db.query(User.id)
+                  .filter(User.is_active == True, User.role.in_(["admin", "superadmin"]))  # noqa: E712
+                  .all())
+    except Exception:
+        return 0
+    told = 0
+    for (admin_id,) in admins:
+        if admin_id == member.user_id:
+            continue  # their own fee: they get the member's notification
+        NotificationService._send_status_notification(
+            db, admin_id, "Member fee changed", text, "info",
+            category="admin_requests", link_url="/Members", entity_type="member", entity_id=member.id,
+        )
+        told += 1
+    return told

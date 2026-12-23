@@ -144,6 +144,9 @@ def decline(db: Session, member: Member, reason: Optional[str], actor_id: int) -
     db.delete(member)
     if user is not None:
         db.query(Notification).filter(Notification.user_id == user.id).delete(synchronize_session=False)
+        from app.models.models import SignInPlace
+
+        db.query(SignInPlace).filter(SignInPlace.user_id == user.id).delete(synchronize_session=False)
         from app.models import Invite
 
         for inv in db.query(Invite).filter(Invite.used_by_user_id == user.id).all():

@@ -613,6 +613,10 @@ def wipe_system_data(
         users_deleted        = db.query(User).filter(~User.role.in_(keep_roles)).count()
 
         # Order matters: delete child tables before parents to satisfy FK constraints
+        from app.models.models import SignInPlace
+
+        db.query(SignInPlace).filter(SignInPlace.user_id.in_(
+            db.query(User.id).filter(~User.role.in_(keep_roles)))).delete(synchronize_session=False)
         db.query(AuditLog).delete(synchronize_session=False)
         db.query(MemberRequest).delete(synchronize_session=False)
         db.query(Notification).delete(synchronize_session=False)
@@ -1349,3 +1353,22 @@ def get_settings_history(key: Optional[str] = Query(default=None, max_length=80)
     from app.services import health_service
 
     return health_service.settings_history(db, key)
+
+
+# ── Sign-in locations (admins and superadmins) ──────────────────────────────────────────────
+@router.get("/sign-in-locations")
+def sign_in_locations(
+    search: str = Query(default="", max_length=100),
+    country: str = Query(default="", max_length=2),
+    only_different: bool = False,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Every member: where they say they live and where they last signed in from (approximate,
+    from the connection). Members signing in from another country come first."""
+    from app.services import sign_in_places
+
+    return sign_in_places.overview(db, search=search, country=country, only_different=only_different,
+                                   skip=skip, limit=limit)

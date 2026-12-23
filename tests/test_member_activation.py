@@ -252,3 +252,9 @@ def test_login_still_works_if_activation_lookup_fails(db, world, monkeypatch):
         _login(db, "admin1", "wrong-password")
     assert exc.value.status_code == 401
     assert _login(db, "admin1", "Admin@1234").username == "admin1"
+
+
+def test_date_of_birth_from_activation_saved_on_approval(db, world):
+    result = MemberActivationService.submit(db, _payload(date_of_birth="1982-07-09"))
+    MemberActivationService.approve(db, _admin(world), result["id"], None)
+    assert str(db.get(User, world["imported"].id).member.date_of_birth) == "1982-07-09"
