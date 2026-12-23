@@ -124,3 +124,19 @@ def test_new_member_needs_no_contacts_typed(db):
 def test_full_mobile_written_any_usual_way(db, typed):
     user = AuthService.register_with_invite(db, _existing(verify=typed))
     assert user.id == db.offline.id
+
+
+def test_date_of_birth_saved_at_sign_up(db):
+    user = AuthService.register_with_invite(db, UserRegisterWithInvite(
+        invite_code="INV-NEW001", username="dobby", password="Abcdefg1!x", full_name="Dob By",
+        country="SA", city="Riyadh", monthly_amount=300, date_of_birth="1985-04-02"))
+    assert str(db.query(Member).filter_by(user_id=user.id).one().date_of_birth) == "1985-04-02"
+    with pytest.raises(HTTPException):  # a date of birth that cannot be real is refused
+        AuthService.register_with_invite(db, UserRegisterWithInvite(
+            invite_code="INV-OLD001", username="latheef", password="Abcdefg1!x", verify="050 123 4567",
+            date_of_birth="2025-01-01"))
+
+
+def test_existing_member_joining_adds_date_of_birth(db):
+    user = AuthService.register_with_invite(db, _existing(verify="050 123 4567", date_of_birth="1979-11-30"))
+    assert str(db.query(Member).filter_by(user_id=user.id).one().date_of_birth) == "1979-11-30"

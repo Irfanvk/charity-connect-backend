@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from typing import Optional
 
 from fastapi import HTTPException
@@ -67,8 +68,30 @@ def member_since(member: Member) -> Optional[str]:
     return (to_business(d) if hasattr(d, "hour") else d).strftime("%Y-%m")
 
 
+def card_id(member: Member) -> Optional[str]:
+    """The ID printed on the card: country calling code - birth year - member number,
+    e.g. 974-1987-0010. None until the member's country and date of birth are known."""
+    country = (member.country or "").upper()
+    if country not in COUNTRIES or member.date_of_birth is None:
+        return None
+    digits = re.findall(r"\d+", member.member_code or "")
+    if not digits:
+        return None
+    return f"{COUNTRIES[country][1]}-{member.date_of_birth.year}-{digits[-1].zfill(4)}"
+
+
+def missing_for_card(member: Member) -> list[str]:
+    out = []
+    if member.date_of_birth is None:
+        out.append("date_of_birth")
+    if (member.country or "").upper() not in COUNTRIES:
+        out.append("country")
+    return out
+
+
 def _public(db: Session, member: Member) -> dict:
     return {
+        "card_id": card_id(member),
         "organisation": org_name(db),
         "logo_url": get_setting(db, "org_logo_url") or None,
         "member_code": member.member_code,
@@ -90,6 +113,7 @@ def card_for(db: Session, member: Member) -> dict:
         "country": country,
         "country_name": COUNTRIES[country][0] if country in COUNTRIES else None,
         "valid_on": today_business().isoformat(),
+        "missing": missing_for_card(member),
         "token": token,
         "check_url": check_url(token),
     }

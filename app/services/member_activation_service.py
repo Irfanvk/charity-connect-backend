@@ -260,6 +260,8 @@ class MemberActivationService:
         item.last_paid_month = last_paid
         item.country = country
         item.city = city
+        from app.utils.birth import check_dob
+        item.date_of_birth = check_dob(getattr(payload, "date_of_birth", None))
         item.source_ip = (source_ip or "")[:64] or None
         if is_new:
             db.add(item)
@@ -418,6 +420,7 @@ class MemberActivationService:
             "last_paid_month": item.last_paid_month,
             "country": item.country,
             "city": item.city,
+            "date_of_birth": item.date_of_birth.isoformat() if item.date_of_birth else None,
             "rejection_reason": item.rejection_reason,
             "admin_notes": item.admin_notes,
             "reviewed_by_name": item.reviewed_by.actor_label if item.reviewed_by else None,
@@ -503,6 +506,8 @@ class MemberActivationService:
             member.country = item.country
         if item.city:
             member.city = item.city
+        if getattr(item, "date_of_birth", None) and not member.date_of_birth:
+            member.date_of_birth = item.date_of_birth
         user.is_active = True
         user.welcome_pending = True
 

@@ -156,6 +156,8 @@ class AuthService:
     def register_with_invite(db: Session, registration: UserRegisterWithInvite):
         """Register new user with valid invite code."""
         from app.services import fee_confirm
+        from app.utils.birth import check_dob
+        registration.date_of_birth = check_dob(registration.date_of_birth)
         normalized_username = AuthService._normalize_username(registration.username)
         if not normalized_username:
             raise HTTPException(
@@ -285,6 +287,7 @@ class AuthService:
             address=registration.address,
             country=registration.country,
             city=registration.city,
+            date_of_birth=registration.date_of_birth,
             full_name=registration.full_name or normalized_username,
         )
         
@@ -505,6 +508,9 @@ class AuthService:
             # Asked on the form only when the record has no location; saved (it used to be dropped).
             if registration.country and not member.country:
                 member.country = registration.country
+            if registration.date_of_birth and not member.date_of_birth:
+                from app.utils.birth import check_dob
+                member.date_of_birth = check_dob(registration.date_of_birth)
             if registration.city and registration.city.strip() and not (member.city or "").strip():
                 member.city = registration.city.strip()
             if registration.address and registration.address.strip() and not (member.address or "").strip():

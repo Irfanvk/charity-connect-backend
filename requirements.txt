@@ -5,6 +5,7 @@ anyio==4.12.1
 bcrypt==4.0.1
 boto3==1.40.62
 cloudinary==1.44.2
+maxminddb==3.3.0  # sign-in locations: reads the free DB-IP city file on the server (no outside service)
 click==8.3.1
 colorama==0.4.6
 docx2txt==0.9

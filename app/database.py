@@ -153,6 +153,8 @@ def _ensure_challan_number_columns(connection, inspector) -> None:
         **extra, **verify, "received_on": "DATE", "transaction_ref": "VARCHAR(100)", "payment_method": "VARCHAR(50)",
     })
     _add_missing_columns(connection, inspector, "proof_files", {"utr": "VARCHAR(40)", "paid_on": "DATE", "paid_amount": "FLOAT"})
+    _add_missing_columns(connection, inspector, "members", {"date_of_birth": "DATE"})
+    _add_missing_columns(connection, inspector, "member_activations", {"date_of_birth": "DATE"})
     _add_missing_columns(connection, inspector, "member_fees",
                          {"old_amount": "FLOAT", "replaced_at": "TIMESTAMP", "replaced_by_fee_id": "INTEGER"})
     if inspector.has_table("proof_files"):

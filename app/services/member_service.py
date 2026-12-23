@@ -675,11 +675,19 @@ class MemberService:
             from app.services.fee_history import record_change
 
             db.flush()
-            record_change(db, member, old_fee, member.monthly_amount, actor_id=actor_user_id, source="admin")
+            new_fee = float(member.monthly_amount or 0)
+            fee_changed = record_change(db, member, old_fee, new_fee, actor_id=actor_user_id, source="admin")
             sync_unpaid_monthly_amounts(db, member)
+        else:
+            fee_changed = False
 
         db.commit()
         db.refresh(member)
+        if fee_changed:
+            from app.services.fee_history import change_start_month, tell_admins
+
+            tell_admins(db, member, old_fee, new_fee, change_start_month(),
+                        actor_id=actor_user_id, reason="Changed in Edit member")
 
         return member
 

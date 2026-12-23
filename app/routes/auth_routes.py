@@ -27,7 +27,9 @@ def login(credentials: UserLogin, request: Request, db: Session = Depends(get_db
     """
     source_ip = request.client.host if request.client else None
     user = AuthService.login(db, credentials, source_ip=source_ip)
+    from app.services import sign_in_places
 
+    sign_in_places.record(db, user.id, request, "sign_in")
     return _session_for(db, user, bool(credentials.remember_me))
 
 
@@ -124,6 +126,9 @@ def passkey_login(payload: PasskeyLoginIn, request: Request, db: Session = Depen
     from app.services import passkey_service
 
     user = passkey_service.authenticate(db, request, payload.credential, payload.challenge_token)
+    from app.services import sign_in_places
+
+    sign_in_places.record(db, user.id, request, "sign_in")
     return _session_for(db, user, True)
 
 

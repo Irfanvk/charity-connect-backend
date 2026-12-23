@@ -89,6 +89,8 @@ class UserRegisterWithInvite(BaseModel):
     country: Optional[str] = None
     city: Optional[str] = None
     monthly_amount: Optional[float] = 0.0
+    # Required by the app; optional here so an older cached app can still sign up (asked after sign-in).
+    date_of_birth: Optional[date] = None
     # Existing member joining: their full mobile, matching the one on record (or the email on record when
     # there is no mobile), instead of re-typing their contacts.
     verify: Optional[str] = None
@@ -310,6 +312,7 @@ class MemberResponse(BaseModel):
     address: Optional[str]
     country: Optional[str] = None
     city: Optional[str] = None
+    date_of_birth: Optional[date] = None
     join_date: datetime
     status: str
     created_at: datetime
