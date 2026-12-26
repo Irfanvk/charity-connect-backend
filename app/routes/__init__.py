@@ -13,6 +13,7 @@ from .audit_log_routes import router as audit_log_router
 from .fund_utilization_routes import router as fund_utilization_router
 from .password_reset_routes import router as password_reset_router
 from .activation_routes import router as activation_router
+from .application_routes import router as application_router
 
 __all__ = [
     "auth_router",
@@ -30,4 +31,5 @@ __all__ = [
     "fund_utilization_router",
     "password_reset_router",
     "activation_router",
+    "application_router",
 ]

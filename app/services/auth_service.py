@@ -118,6 +118,10 @@ class AuthService:
             # no account yet: tell the applicant where their request stands.
             from app.services.member_activation_service import MemberActivationService
             activation_status = MemberActivationService.status_for_login(db, identifier, user_login.password)
+            if not activation_status:
+                from app.services import membership_application_service
+
+                activation_status = membership_application_service.status_for_login(db, identifier, user_login.password)
             if activation_status:
                 AuthService._reset_failed_attempts(rate_limit_keys)
                 # Fits the API's error shape: detail[0].type / .msg / .input

@@ -25,6 +25,7 @@ class MemberActivationCreate(BaseModel):
     country: Optional[str] = Field(default=None, max_length=2)
     city: Optional[str] = Field(default=None, max_length=100)
     date_of_birth: Optional[str] = Field(default=None, max_length=10)  # YYYY-MM-DD
+    ref: Optional[str] = Field(default=None, max_length=80)  # the member card link it came from
 
 
 class MemberActivationApprove(BaseModel):

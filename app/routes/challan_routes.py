@@ -541,6 +541,24 @@ def join_into_one_payment(
             "total_amount": round(sum(float(c.amount or 0) for c in rows), 2)}
 
 
+class CancelUnfinished(BaseModel):
+    challan_ids: List[int]
+    reason: Optional[str] = None
+
+
+@router.post("/unfinished/cancel", response_model=dict)
+def cancel_unfinished_payments(
+    payload: CancelUnfinished,
+    current_user: dict = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """Admins: cancel many unfinished payments at once (any members, up to 500). Payments that
+    are no longer unfinished are skipped; each cancel is logged; each member is told once."""
+    from app.services import unfinished_service
+
+    return unfinished_service.cancel_many(db, current_user, payload.challan_ids, payload.reason)
+
+
 @router.post("/cancel-many", response_model=dict)
 def cancel_many_payments(
     payload: ManyChallans,
@@ -1157,7 +1175,7 @@ def delete_challan(
         user_id, what, amount = tell_member
         message = f"An admin cancelled your unfinished payment for {what} (₹{amount:,.0f})."
         if reason:
-            message += f" Reason: {reason}"
+            message += f" Reason: {reason.rstrip('.')}."
         message += " You can start a new payment any time from My payments."
         NotificationService._send_status_notification(
             db, user_id, "Payment cancelled", message, "payment", category="reminders", link_url="/Challans",

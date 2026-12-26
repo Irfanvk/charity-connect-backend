@@ -1372,3 +1372,39 @@ def sign_in_locations(
 
     return sign_in_places.overview(db, search=search, country=country, only_different=only_different,
                                    skip=skip, limit=limit)
+
+
+# ── App versions (admins and superadmins) ──────────────────────────────────────────────────
+@router.get("/app-versions")
+def app_versions(current_user: dict = Depends(get_current_admin), db: Session = Depends(get_db)):
+    """Every active user with the app build their phone last reported, the kind of phone and
+    when they last opened the app, so admins can tell who is behind (often iPhones)."""
+    from sqlalchemy.orm import joinedload
+    from app.services.web_push_service import device_label_from_user_agent
+
+    users = (
+        db.query(User).options(joinedload(User.member))
+        .filter(User.is_active == True)  # noqa: E712
+        .all()
+    )
+    rows = []
+    for user in users:
+        role = user.role.value if hasattr(user.role, "value") else str(user.role)
+        mode = (user.device_display_mode or "").lower()
+        agent = user.last_activity_user_agent
+        rows.append({
+            "user_id": user.id,
+            "full_name": user.full_name,
+            "username": user.username,
+            "member_code": user.member.member_code if user.member else None,
+            "role": role,
+            "app_version": user.app_version,
+            "app_version_seen_at": user.app_version_seen_at.isoformat() if user.app_version_seen_at else None,
+            "device_type": device_type_from_user_agent(agent) if agent else None,
+            "device_label": device_label_from_user_agent(agent) if agent else None,
+            "installed": mode in ("standalone", "fullscreen", "minimal-ui") if mode else None,
+        })
+    rows.sort(key=lambda r: (r["full_name"] or r["username"] or "").lower())
+    # Builds are named YYYYMMDD.HHMM-<commit>, so the largest is the newest one seen.
+    newest_seen = max((r["app_version"] for r in rows if r["app_version"]), default=None)
+    return {"newest_seen": newest_seen, "total": len(rows), "users": rows}

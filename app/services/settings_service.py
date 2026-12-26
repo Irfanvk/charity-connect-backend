@@ -74,6 +74,9 @@ _ENTRIES = [
     _entry("self_activation_enabled", "bool", True, "Member self-activation",
            "Existing members can activate their own account with their Member ID "
            "from the login page; an admin approves each request.", "Security"),
+    _entry("membership_applications_enabled", "bool", True, "Membership applications",
+           "New people can apply for membership from a member's card page or the login page; "
+           "an admin approves each one (it then makes the member record and login).", "Security"),
     _entry("login_max_failed_attempts", "int", 10, "Max failed login attempts",
            "Failed attempts before a login is temporarily locked.", "Security",
            min_=3, max_=20, unit="attempts"),

@@ -147,3 +147,61 @@ def test_admin_cancel_with_reason_tells_member(db):
     [note] = _notes(db, 2)
     assert note.title == "Payment cancelled" and "Nov 2026 (₹500)" in note.message
     assert "Reason: Paid in cash, recorded separately" in note.message
+
+
+def test_cancel_many_across_members_one_message_each(db):
+    from app.models.models import AuditLog
+
+    a1 = _challan(db, 10, timedelta(days=40), month="2026-01", status=ChallanStatus.GENERATED)
+    a2 = _challan(db, 10, timedelta(days=40), month="2026-02", status=ChallanStatus.GENERATED)
+    a3 = _challan(db, 10, timedelta(days=40), month="2026-03", status=ChallanStatus.GENERATED)
+    b1 = _challan(db, 11, timedelta(days=5), amount=300)
+    done = _challan(db, 11, timedelta(days=5), month="2026-07", proof_path="x.jpg")   # proof handed in: skipped
+    out = us.cancel_many(db, {"user_id": 1, "role": "admin"}, [a1.id, a2.id, a3.id, b1.id, done.id, 9999],
+                         "Started many times by mistake")
+    assert out["cancelled"] == 4 and out["members"] == 2
+    assert {s["id"] for s in out["skipped"]} == {done.id, 9999}
+    assert db.query(Challan).filter(Challan.id == done.id).first() is not None
+    [amina] = _notes(db, 2)
+    assert amina.title == "Payments cancelled"
+    assert "Jan 2026 (₹500), Feb 2026 (₹500), Mar 2026 (₹500)" in amina.message and "Started many times" in amina.message
+    assert len(_notes(db, 3)) == 1
+    logs = db.query(AuditLog).filter(AuditLog.action == "challan_delete").all()
+    assert len(logs) == 4 and all('"bulk": true' in l.new_values for l in logs)
+
+
+def test_cancel_many_not_own_payments(db):
+    db.add(Member(id=12, user_id=1, member_code="MEM-0003", full_name="Admin", monthly_amount=500))
+    db.commit()
+    own = _challan(db, 12, timedelta(days=3), created_by_user_id=1)
+    out = us.cancel_many(db, {"user_id": 1, "role": "admin"}, [own.id], None)
+    assert out["cancelled"] == 0 and "another admin" in out["skipped"][0]["why"]
+    with pytest.raises(HTTPException):
+        us.cancel_many(db, {"user_id": 1, "role": "admin"}, [], None)
+
+
+def test_cancel_route_is_admins_only():
+    from app.routes import challan_routes
+    from app.utils.auth import get_current_admin
+
+    route = next(r for r in challan_routes.router.routes if r.path.endswith("/unfinished/cancel"))
+    assert any(d.call is get_current_admin for d in route.dependant.dependencies)
+
+
+def test_weekly_cleanup_sunday_once(db, monkeypatch):
+    db.add(User(id=4, username="exe", password_hash="x", role=UserRole.EXECUTIVE))
+    db.commit()
+    _challan(db, 10, timedelta(days=45), month="2026-01")
+    _challan(db, 10, timedelta(days=40), month="2026-02")
+    _challan(db, 10, timedelta(days=35), month="2026-03")
+    _challan(db, 11, timedelta(days=2), amount=300)
+    assert us.run_weekly_cleanup(db)["status"] == "not_sunday_morning"  # NOW is a Friday
+    sunday = datetime(2026, 11, 22, 10, 0, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    monkeypatch.setattr(us, "now_business", lambda: sunday)
+    out = us.run_weekly_cleanup(db)
+    assert out["status"] == "sent" and out["old"] == 3
+    [note] = _notes(db, 1)
+    assert "4 unfinished payments in all" in note.message and "3 open 30+ days" in note.message
+    assert "1 member with 3 or more" in note.message and note.link_url.startswith(us.ADMIN_LINK)
+    assert _notes(db, 4) == []  # executives cannot cancel, so they are not told
+    assert us.run_weekly_cleanup(db)["status"] == "already_sent"

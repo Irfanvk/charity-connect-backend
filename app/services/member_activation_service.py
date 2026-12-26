@@ -243,6 +243,12 @@ class MemberActivationService:
         own = next((a for a in pending_for_member if a.phone == phone or a.username.lower() == username), None)
         if username_holder is not None and username_holder is not own:
             raise _bad_request("This username is already taken. Please choose another one.", status.HTTP_409_CONFLICT)
+        from app.models import MembershipApplication
+
+        if db.query(MembershipApplication.id).filter(
+            func.lower(MembershipApplication.username) == username, MembershipApplication.status == PENDING,
+        ).first():
+            raise _bad_request("This username is already taken. Please choose another one.", status.HTTP_409_CONFLICT)
 
         is_new = own is None
         if is_new and len(pending_for_member) >= MAX_PENDING_PER_MEMBER:
@@ -263,6 +269,11 @@ class MemberActivationService:
         from app.utils.birth import check_dob
         item.date_of_birth = check_dob(getattr(payload, "date_of_birth", None))
         item.source_ip = (source_ip or "")[:64] or None
+        from app.services.membership_application_service import referrer_from_token
+
+        referrer = referrer_from_token(db, getattr(payload, "ref", None))
+        if referrer is not None and referrer.id != member.id:
+            item.referred_by_member_id = referrer.id
         if is_new:
             db.add(item)
         db.commit()
@@ -421,6 +432,8 @@ class MemberActivationService:
             "country": item.country,
             "city": item.city,
             "date_of_birth": item.date_of_birth.isoformat() if item.date_of_birth else None,
+            "referred_by": ({"member_code": item.referred_by.member_code, "full_name": item.referred_by.full_name}
+                            if getattr(item, "referred_by", None) else None),
             "rejection_reason": item.rejection_reason,
             "admin_notes": item.admin_notes,
             "reviewed_by_name": item.reviewed_by.actor_label if item.reviewed_by else None,

@@ -19,7 +19,7 @@ from app.utils.timezone import BUSINESS_TZ
 
 # Area -> normalised entity types (lower case, no underscores)
 AREAS: dict[str, tuple[str, set[str]]] = {
-    "members": ("Members", {"member", "user", "memberactivation", "invite"}),
+    "members": ("Members", {"member", "user", "memberactivation", "membershipapplication", "invite"}),
     "payments": ("Payments", {"challan"}),
     "bulk": ("Bulk payments", {"bulkchallangroup", "bulkchallan"}),
     "requests": ("Requests", {"memberrequest", "passwordresetrequest", "passwordreset"}),
@@ -209,6 +209,8 @@ def _target_names(db: Session, logs: list[AuditLog]) -> dict[int, str]:
         names[("reliefclaim", rid)] = " · ".join(x for x in [relief_members.get(mid), f"Relief ({reason})"] if x)
     for aid, full in rows(m.MemberActivation, by_type.get("memberactivation", set()), m.MemberActivation.full_name):
         names[("memberactivation", aid)] = full
+    for aid, full in rows(m.MembershipApplication, by_type.get("membershipapplication", set()), m.MembershipApplication.full_name):
+        names[("membershipapplication", aid)] = f"Application: {full}"
 
     out = {log.id: names.get((_norm(log.entity_type), int(log.entity_id or 0))) for log in logs}
 
