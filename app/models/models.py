@@ -305,7 +305,49 @@ class MemberActivation(Base):
     created_at = Column(DateTime, server_default=func.now())
     updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
 
-    member = relationship("Member")
+    # The member whose card (QR or shared link) the person came from, if any. Admins only.
+    referred_by_member_id = Column(Integer, ForeignKey("members.id"), nullable=True)
+
+    member = relationship("Member", foreign_keys=[member_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_admin_id])
+    referred_by = relationship("Member", foreign_keys=[referred_by_member_id])
+
+
+class MembershipApplication(Base):
+    """Someone new asking to become a member (from a member's card page or the login page).
+
+    Nothing is created until an admin approves: approval makes the member record (next Member
+    ID, the fee and start month the admin sets) and the login with the username and password the
+    person chose (kept hashed here so they can sign in to see where their request stands).
+    """
+    __tablename__ = "membership_applications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    full_name = Column(String(255), nullable=False)
+    username = Column(String(255), nullable=False, index=True)
+    password_hash = Column(String(255), nullable=False)
+    phone = Column(String(20), nullable=False)
+    email = Column(String(255), nullable=True)
+    whatsapp_phone = Column(String(20), nullable=True)
+    country = Column(String(2), nullable=True)
+    city = Column(String(100), nullable=True)
+    date_of_birth = Column(Date, nullable=True)
+    note = Column(Text, nullable=True)  # why they want to join / how they know the member
+    photo_url = Column(String(500), nullable=True)  # waiting photo; becomes their photo on approval
+    referred_by_member_id = Column(Integer, ForeignKey("members.id"), nullable=True)
+    came_from = Column(String(20), nullable=True)  # card | login
+    status = Column(String(20), nullable=False, default="pending", index=True)  # pending | approved | rejected
+    rejection_reason = Column(Text, nullable=True)
+    admin_notes = Column(Text, nullable=True)
+    reviewed_by_admin_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_member_id = Column(Integer, ForeignKey("members.id"), nullable=True)
+    source_ip = Column(String(64), nullable=True)
+    created_at = Column(DateTime, server_default=func.now())
+    updated_at = Column(DateTime, server_default=func.now(), onupdate=func.now())
+
+    referred_by = relationship("Member", foreign_keys=[referred_by_member_id])
+    created_member = relationship("Member", foreign_keys=[created_member_id])
     reviewed_by = relationship("User", foreign_keys=[reviewed_by_admin_id])
 
 

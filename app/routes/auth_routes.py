@@ -167,6 +167,13 @@ def check_username_availability(
             func.lower(MemberActivation.username) == func.lower(username),
             MemberActivation.status == "pending",
         ).first()
+    if exists is None:
+        from app.models import MembershipApplication
+
+        exists = db.query(MembershipApplication).filter(
+            func.lower(MembershipApplication.username) == func.lower(username),
+            MembershipApplication.status == "pending",
+        ).first()
     return {"available": exists is None, "username": username}
 
 

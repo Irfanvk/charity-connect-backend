@@ -1,5 +1,42 @@
 # API Changelog
 
+## 2026-12-26
+
+### Membership applications (new people) and "referred by"
+- New public `GET /membership-applications/availability?ref=<card token>` → `{enabled, referrer_first_name}`.
+- New public `POST /membership-applications/photo` (multipart `file`, JPEG/PNG ≤ 3 MB) → `{file_url}` (kept as a
+  waiting photo in `members/applications/`). Rate limit 5 per hour per IP (shared with submit).
+- New public `POST /membership-applications` `{full_name, phone, whatsapp_phone?, email?, country, city, date_of_birth,
+  username, password, note?, photo_url?, ref?}` → 201 `{id, status, updated, message}`. One waiting application per
+  mobile (sending again updates it). 409 when the mobile/username/email has an account or the username waits in an
+  activation or application. 403 when setting `membership_applications_enabled` is off. Admins and superadmins
+  get "New membership application" (`/admin/requests?tab=applications&request=<id>`).
+- Admins/superadmins: `GET /membership-applications?status=`, `GET /membership-applications/{id}` (with `checks:
+  {conflicts, possible_members}` and `referred_by`), `POST /{id}/approve {monthly_member, monthly_amount,
+  start_month, admin_notes?}` (creates user + member with the next Member ID, `join_date` = start month; audit
+  `membership_application_approved`; welcome notification), `POST /{id}/reject {rejection_reason, admin_notes?}`
+  (audit `membership_application_rejected`, photo deleted).
+- `POST /auth/login` with an applicant's username/password: 403 `detail.type` `application_pending` /
+  `application_rejected` (with `reason`), like activations.
+- `POST /member-activations` accepts `ref` (card token); `referred_by {member_code, full_name}` in admin views.
+- `GET /auth/check-username` also counts usernames waiting in applications.
+
+### App versions list for admins
+- New `GET /admin/app-versions` (admins and superadmins; executives 403): every active user with `app_version`,
+  `app_version_seen_at`, `device_type` (ios / android / desktop, from the last device-status call), `device_label`,
+  `installed`, `member_code`, `role`; plus `newest_seen`. The app compares with its `/version.json`.
+
+## 2026-12-25
+
+### Unfinished payments: cancel many at once, Sunday clean-up summary
+- New `POST /challans/unfinished/cancel` `{challan_ids: [...], reason?}` (admins and superadmins, up to 500, any
+  members). Only payments still unfinished are cancelled; others come back in `skipped` with why (proof handed in,
+  approved before, your own). Each cancel is logged like a single one (`challan_delete`, `bulk: true`); each member
+  gets ONE notification listing theirs. Returns `{cancelled, challan_ids, members, skipped}`.
+- Sundays from 09:00 IST admins and superadmins get "Weekly clean-up: unfinished payments" (total, open 30+ days,
+  already-paid leftovers, members with 3 or more), link `/Unfinished?min=720`. Once per Sunday.
+- Cancel messages to members now end the reason with a full stop.
+
 ## 2026-12-24
 
 ### Sign-in locations (admins and superadmins)

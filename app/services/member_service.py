@@ -722,6 +722,15 @@ class MemberService:
             db.query(ReliefClaim).filter(ReliefClaim.id.in_(relief_ids)).delete(synchronize_session=False)
         for model in (Challan, BulkChallanGroup, MemberRequest, PaymentReminderLog, MemberActivation):
             db.query(model).filter(model.member_id == member.id).delete(synchronize_session=False)
+        # "Referred by" notes keep the request but lose the link to the removed member.
+        from app.models import MembershipApplication
+
+        db.query(MemberActivation).filter(MemberActivation.referred_by_member_id == member.id).update(
+            {"referred_by_member_id": None}, synchronize_session=False)
+        db.query(MembershipApplication).filter(MembershipApplication.referred_by_member_id == member.id).update(
+            {"referred_by_member_id": None}, synchronize_session=False)
+        db.query(MembershipApplication).filter(MembershipApplication.created_member_id == member.id).update(
+            {"created_member_id": None}, synchronize_session=False)
         db.flush()
         user = member.user
         if user is not None and str(getattr(user.role, "value", user.role)).lower() in ("member", "executive"):

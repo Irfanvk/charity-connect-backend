@@ -303,6 +303,111 @@ def remind_now(db: Session, current_user: dict, challan_id: int) -> dict:
     return {"status": "sent", "challan_id": challan.id}
 
 
+CANCEL_MAX = 500
+
+
+def cancel_many(db: Session, current_user: dict, challan_ids: list[int], reason: str | None) -> dict:
+    """An admin cancels many unfinished payments at once (any members). Only payments still
+    unfinished (no proof, never approved) are cancelled; the rest are skipped with why. Each
+    one is logged like a single cancel; each member gets ONE notification listing theirs."""
+    from app.services.challan_service import ChallanService
+    from app.services.notification_service import NotificationService
+    from app.utils.audit import log_audit
+    from app.utils.permissions import is_own_member_record
+
+    ids = sorted({int(i) for i in challan_ids or []})
+    if not ids:
+        raise HTTPException(status_code=400, detail="Pick at least one payment.")
+    if len(ids) > CANCEL_MAX:
+        raise HTTPException(status_code=400, detail=f"Pick at most {CANCEL_MAX} payments at a time.")
+    reason = (reason or "").strip()[:300] or None
+    rows = {c.id: c for c in db.query(Challan).options(joinedload(Challan.member).joinedload(Member.user))
+            .filter(Challan.id.in_(ids)).filter(_unfinished_clause()).all()}
+    skipped = []
+    by_member: dict[int, list[tuple[str, float]]] = {}
+    owners: dict[int, int] = {}
+    cancelled = []
+    own_cache: dict[int, bool] = {}
+    for cid in ids:
+        c = rows.get(cid)
+        if c is None:
+            skipped.append({"id": cid, "why": "No longer unfinished (proof handed in, approved or already cancelled)."})
+            continue
+        if c.reversed_at is not None:
+            skipped.append({"id": cid, "why": "Was approved before, so it stays on record."})
+            continue
+        if c.member_id not in own_cache:
+            own_cache[c.member_id] = is_own_member_record(db, current_user, c.member_id)
+        if own_cache[c.member_id]:
+            skipped.append({"id": cid, "why": "Your own payment: another admin must cancel it."})
+            continue
+        snapshot = {"status": getattr(c.status, "value", c.status), "member_id": c.member_id,
+                    "amount": float(c.amount or 0), "month": c.month, "challan_no": c.challan_no}
+        what, amount = _what(c), float(c.amount or 0)
+        owner = c.member.user if c.member is not None else None
+        member_id = c.member_id
+        ChallanService.delete_challan(db, cid)
+        log_audit(db, user_id=current_user.get("user_id"), action="challan_delete", entity_type="Challan",
+                  entity_id=cid, old_values=snapshot,
+                  new_values={"deleted": True, "reason": reason, "bulk": True, "from": "unfinished_payments"},
+                  auto_commit=True)
+        cancelled.append(cid)
+        if owner is not None and owner.is_active and owner.id != current_user.get("user_id"):
+            owners[member_id] = owner.id
+            by_member.setdefault(member_id, []).append((what, amount))
+
+    for member_id, items in by_member.items():
+        lines = ", ".join(f"{w} (₹{a:,.0f})" for w, a in items)
+        many = len(items) > 1
+        message = (f"An admin cancelled your unfinished payment{'s' if many else ''} for {lines}."
+                   + (f" Reason: {reason.rstrip('.')}." if reason else "")
+                   + " You can start a new payment any time from My payments.")
+        NotificationService._send_status_notification(
+            db, owners[member_id], "Payment cancelled" if not many else "Payments cancelled", message, "payment",
+            category="reminders", link_url="/Challans",
+        )
+    return {"cancelled": len(cancelled), "challan_ids": cancelled, "members": len({rows[i].member_id for i in cancelled}) if cancelled else 0,
+            "skipped": skipped}
+
+
+WEEKLY_OLD_DAYS = 30
+
+
+def run_weekly_cleanup(db: Session) -> dict:
+    """Sundays (from 09:00 IST): tell admins and superadmins how many unfinished payments are
+    old (30+ days) or leftovers for months already paid, so they can clean them up."""
+    now_ist = now_business()
+    if now_ist.weekday() != 6 or now_ist.hour < DIGEST_FROM_HOUR:
+        return {"status": "not_sunday_morning"}
+    data = list_unfinished(db, min_hours=0)
+    old = [i for i in data["items"] if (i["hours_open"] or 0) >= WEEKLY_OLD_DAYS * 24 and not i["already_paid"]]
+    leftovers = [i for i in data["items"] if i["already_paid"]]
+    if not old and not leftovers:
+        return {"status": "nothing_old"}
+    if not _log(db, f"admin-weekly-cleanup:{now_ist.date().isoformat()}"):
+        return {"status": "already_sent"}
+    members = {i["member_id"] for i in old + leftovers}
+    many = [m for m in members if sum(1 for i in data["items"] if i["member_id"] == m) >= 3]
+    parts = [f"{len(data['items'])} unfinished payment{'s' if len(data['items']) != 1 else ''} in all."]
+    if old:
+        parts.append(f"{len(old)} open {WEEKLY_OLD_DAYS}+ days.")
+    if leftovers:
+        parts.append(f"{len(leftovers)} for months already paid (safe to cancel).")
+    if many:
+        parts.append(f"{len(many)} member{'s' if len(many) != 1 else ''} with 3 or more.")
+    parts.append("Open Unfinished payments to cancel them in one go.")
+    message = " ".join(parts)
+    admins = db.query(User).filter(User.role.in_([UserRole.ADMIN, UserRole.SUPERADMIN]), User.is_active == True).all()  # noqa: E712
+    for admin in admins:
+        try:
+            _notify(db, admin.id, admin.role, "Weekly clean-up: unfinished payments", message, ADMIN_LINK + "?min=720",
+                    "admin_payment_reviews")
+        except Exception:
+            logger.exception("Weekly clean-up summary failed for admin %s", admin.id)
+            db.rollback()
+    return {"status": "sent", "admins": len(admins), "old": len(old), "leftovers": len(leftovers)}
+
+
 def run_for_now() -> dict:
     from app.database import SessionLocal
 
@@ -316,7 +421,14 @@ def run_for_now() -> dict:
             moved_back = {"status": "failed"}
         if not get_setting(db, "unfinished_payment_reminders"):
             return {"status": "disabled", "moved_back": moved_back}
-        return {"members": run_member_reminders(db), "admins": run_admin_digest(db), "moved_back": moved_back}
+        try:
+            weekly = run_weekly_cleanup(db)
+        except Exception:
+            logger.exception("Weekly clean-up summary failed")
+            db.rollback()
+            weekly = {"status": "failed"}
+        return {"members": run_member_reminders(db), "admins": run_admin_digest(db), "moved_back": moved_back,
+                "weekly": weekly}
     finally:
         db.close()
 
